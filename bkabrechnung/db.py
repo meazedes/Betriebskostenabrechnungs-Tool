@@ -1,0 +1,147 @@
+"""Lokale Datenhaltung in einer SQLite-Datei. Keine Netzwerkzugriffe."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS einstellungen (schluessel TEXT PRIMARY KEY, wert TEXT);
+CREATE TABLE IF NOT EXISTS vermieter (
+  id INTEGER PRIMARY KEY, name TEXT, name2 TEXT, strasse TEXT, plz TEXT, ort TEXT, telefon TEXT,
+  email TEXT, kontoinhaber TEXT, iban TEXT, bic TEXT, bank TEXT, logo_pfad TEXT, bemerkung TEXT);
+CREATE TABLE IF NOT EXISTS objekte (
+  id INTEGER PRIMARY KEY, objekt_nr TEXT, bezeichnung TEXT, strasse TEXT, hausnr TEXT, plz TEXT,
+  ort TEXT, ortsteil TEXT, objektart TEXT, baujahr TEXT, gebaeude_anzahl TEXT, grundstueck TEXT,
+  vermieter_id INTEGER REFERENCES vermieter(id), heizungsart TEXT, ww_zentral TEXT,
+  hk_dienstleister TEXT, liegenschaft_nr TEXT, grundsteuer_az TEXT, zeitraum_beginn TEXT,
+  zeitraum_ende TEXT, bemerkung TEXT);
+CREATE TABLE IF NOT EXISTS einheiten (
+  id INTEGER PRIMARY KEY, objekt_id INTEGER REFERENCES objekte(id) ON DELETE CASCADE,
+  nr TEXT, bezeichnung TEXT, art TEXT, gebaeude TEXT, geschoss TEXT, lage TEXT, zimmer REAL,
+  wohnflaeche REAL, nutzflaeche REAL, heizflaeche REAL, mea REAL, nutzer_nr TEXT,
+  kw_zaehler TEXT, ww_zaehler TEXT, strom_zaehler TEXT, ust TEXT, bemerkung TEXT);
+CREATE TABLE IF NOT EXISTS mieter (
+  id INTEGER PRIMARY KEY, einheit_id INTEGER REFERENCES einheiten(id) ON DELETE CASCADE,
+  anrede TEXT, name TEXT, name2 TEXT, strasse TEXT, plz TEXT, ort TEXT, email TEXT,
+  einzug TEXT, auszug TEXT, personen REAL DEFAULT 1, vz_bk_monat REAL, vz_hk_monat REAL,
+  vz_staffel TEXT, bemerkung TEXT);
+CREATE TABLE IF NOT EXISTS abrechnungen (
+  id INTEGER PRIMARY KEY, objekt_id INTEGER REFERENCES objekte(id) ON DELETE CASCADE,
+  beginn TEXT, ende TEXT, datum TEXT, notiz TEXT);
+CREATE TABLE IF NOT EXISTS kosten (
+  id INTEGER PRIMARY KEY, abrechnung_id INTEGER REFERENCES abrechnungen(id) ON DELETE CASCADE,
+  kostenart TEXT, bezeichnung TEXT, betrag REAL, schluessel TEXT, einheiten TEXT,
+  werte TEXT, haushaltsnah REAL DEFAULT 0, sort INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS abr_mieter (
+  abrechnung_id INTEGER REFERENCES abrechnungen(id) ON DELETE CASCADE,
+  mieter_id INTEGER REFERENCES mieter(id) ON DELETE CASCADE,
+  vz_bk REAL, vz_hk REAL, heizkosten REAL, hk_pdf TEXT, PRIMARY KEY (abrechnung_id, mieter_id));
+"""
+
+
+def datenordner() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home() / ".local" / "share")
+    p = Path(base) / "Betriebskostenabrechnung"
+    (p / "heizkosten").mkdir(parents=True, exist_ok=True)
+    return p
+
+
+class DB:
+    def __init__(self, pfad: Path | str | None = None):
+        self.pfad = Path(pfad) if pfad else datenordner() / "daten.sqlite"
+        self.con = sqlite3.connect(self.pfad)
+        self.con.row_factory = sqlite3.Row
+        self.con.execute("PRAGMA foreign_keys = ON")
+        self.con.executescript(SCHEMA)
+        self.con.commit()
+
+    # --- allgemein
+    def alle(self, sql, *args):
+        return [dict(r) for r in self.con.execute(sql, args).fetchall()]
+
+    def eins(self, sql, *args):
+        r = self.con.execute(sql, args).fetchone()
+        return dict(r) if r else None
+
+    def einfuegen(self, tabelle: str, daten: dict) -> int:
+        cols = ",".join(daten)
+        cur = self.con.execute(f"INSERT INTO {tabelle} ({cols}) VALUES ({','.join('?' * len(daten))})",
+                               list(daten.values()))
+        self.con.commit()
+        return cur.lastrowid
+
+    def aendern(self, tabelle: str, id_: int, daten: dict):
+        if not daten:
+            return
+        sets = ",".join(f"{k}=?" for k in daten)
+        self.con.execute(f"UPDATE {tabelle} SET {sets} WHERE id=?", [*daten.values(), id_])
+        self.con.commit()
+
+    def loeschen(self, tabelle: str, id_: int):
+        self.con.execute(f"DELETE FROM {tabelle} WHERE id=?", (id_,))
+        self.con.commit()
+
+    # --- Einstellungen
+    def einstellung(self, k: str, standard: str = "") -> str:
+        r = self.eins("SELECT wert FROM einstellungen WHERE schluessel=?", k)
+        return r["wert"] if r and r["wert"] is not None else standard
+
+    def setze_einstellung(self, k: str, v: str):
+        self.con.execute("INSERT OR REPLACE INTO einstellungen VALUES (?,?)", (k, v))
+        self.con.commit()
+
+    # --- Fachliche Abfragen
+    def objekte(self):
+        return self.alle("SELECT * FROM objekte ORDER BY bezeichnung")
+
+    def vermieter(self):
+        return self.alle("SELECT * FROM vermieter ORDER BY name")
+
+    def vermieter_von_objekt(self, objekt_id):
+        return self.eins("SELECT v.* FROM vermieter v JOIN objekte o ON o.vermieter_id=v.id WHERE o.id=?",
+                         objekt_id) or {}
+
+    def einheiten(self, objekt_id):
+        return self.alle("SELECT * FROM einheiten WHERE objekt_id=? ORDER BY nr", objekt_id)
+
+    def mieter_von_einheit(self, einheit_id):
+        return self.alle("SELECT * FROM mieter WHERE einheit_id=? ORDER BY einzug", einheit_id)
+
+    def mieter_von_objekt(self, objekt_id):
+        return self.alle("""SELECT m.*, e.bezeichnung AS einheit, e.nr AS einheit_nr, e.nutzer_nr
+                            FROM mieter m JOIN einheiten e ON e.id=m.einheit_id
+                            WHERE e.objekt_id=? ORDER BY e.nr, m.einzug""", objekt_id)
+
+    def abrechnungen(self, objekt_id):
+        return self.alle("SELECT * FROM abrechnungen WHERE objekt_id=? ORDER BY beginn DESC", objekt_id)
+
+    def kosten(self, abrechnung_id):
+        rows = self.alle("SELECT * FROM kosten WHERE abrechnung_id=? ORDER BY sort, id", abrechnung_id)
+        for r in rows:
+            r["einheiten"] = set(json.loads(r["einheiten"])) if r["einheiten"] else None
+            r["werte"] = {int(k): v for k, v in json.loads(r["werte"] or "{}").items()}
+        return rows
+
+    def speichere_kosten(self, k: dict) -> int:
+        daten = dict(k)
+        daten["einheiten"] = json.dumps(sorted(k["einheiten"])) if k.get("einheiten") is not None else None
+        daten["werte"] = json.dumps({str(a): b for a, b in (k.get("werte") or {}).items()})
+        kid = daten.pop("id", None)
+        if kid:
+            self.aendern("kosten", kid, daten)
+            return kid
+        return self.einfuegen("kosten", daten)
+
+    def abr_mieter(self, abrechnung_id, mieter_id):
+        r = self.eins("SELECT * FROM abr_mieter WHERE abrechnung_id=? AND mieter_id=?", abrechnung_id, mieter_id)
+        return r or {"abrechnung_id": abrechnung_id, "mieter_id": mieter_id,
+                     "vz_bk": None, "vz_hk": None, "heizkosten": None, "hk_pdf": None}
+
+    def setze_abr_mieter(self, abrechnung_id, mieter_id, **werte):
+        cur = self.abr_mieter(abrechnung_id, mieter_id)
+        cur.update(werte)
+        self.con.execute("INSERT OR REPLACE INTO abr_mieter VALUES (?,?,?,?,?,?)",
+                         (abrechnung_id, mieter_id, cur["vz_bk"], cur["vz_hk"], cur["heizkosten"], cur["hk_pdf"]))
+        self.con.commit()

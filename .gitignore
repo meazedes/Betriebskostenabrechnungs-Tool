@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+build/
+dist/
+paket/
+*.zip
+.pytest_cache/

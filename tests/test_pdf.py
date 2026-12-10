@@ -1,0 +1,68 @@
+import json
+from pathlib import Path
+from pypdf import PdfReader
+from reportlab.pdfgen import canvas
+from bkabrechnung.db import DB
+from bkabrechnung.importer import importiere
+from bkabrechnung import service, heizpdf
+from bkabrechnung.pdf import Brief
+
+MUSTER = Path("vorlagen/Muster_Stammdaten_Import.xlsx")
+
+
+def beispiel(tmp_path):
+    db = DB(tmp_path / "t.sqlite")
+    oid, _ = importiere(db, MUSTER)
+    e = {x["nr"]: x["id"] for x in db.einheiten(oid)}
+    m1 = db.einfuegen("mieter", dict(einheit_id=e["01"], anrede="Frau", name="Anna Schmidt", einzug="2020-03-01",
+                                    personen=2, vz_bk_monat=150, vz_hk_monat=90,
+                                    vz_staffel=json.dumps([{"ab": "2025-07-01", "vz_bk": 170, "vz_hk": 90}])))
+    m2 = db.einfuegen("mieter", dict(einheit_id=e["02"], anrede="Herr", name="Jens Becker", auszug="2025-06-30",
+                                    personen=1, vz_bk_monat=110, vz_hk_monat=70))
+    m3 = db.einfuegen("mieter", dict(einheit_id=e["03"], anrede="Firma", name="Bäckerei Korn GmbH", personen=0,
+                                    vz_bk_monat=200, vz_hk_monat=120))
+    a = db.einfuegen("abrechnungen", dict(objekt_id=oid, beginn="2025-01-01", ende="2025-12-31"))
+    for k in [dict(kostenart="1", bezeichnung="Grundsteuer", betrag=1850.40, schluessel="flaeche"),
+              dict(kostenart="2", bezeichnung="Wasserversorgung", betrag=2100, schluessel="personen",
+                   einheiten={e["01"], e["02"], e["03"]}),
+              dict(kostenart="9", bezeichnung="Treppenhausreinigung", betrag=1440, schluessel="einheiten",
+                   einheiten={e["01"], e["02"], e["03"]}, haushaltsnah=1200),
+              dict(kostenart="10", bezeichnung="Gartenpflege", betrag=600, schluessel="flaeche", haushaltsnah=480),
+              dict(kostenart="17", bezeichnung="Wartung Rauchwarnmelder", betrag=120, schluessel="direkt",
+                   werte={m1: 40, m2: 40, m3: 40})]:
+        db.speichere_kosten({**k, "abrechnung_id": a})
+    db.setze_abr_mieter(a, m1, heizkosten=1012.55)
+    db.setze_abr_mieter(a, m2, heizkosten=388.10)
+    db.setze_abr_mieter(a, m3, heizkosten=1500.00)
+    return db, a, (m1, m2, m3)
+
+
+def test_pdf_und_aufteilung(tmp_path):
+    db, a, (m1, m2, m3) = beispiel(tmp_path)
+    daten = service.lade_abrechnung(db, a)
+    assert not daten["hinweise"], daten["hinweise"]
+    # Sammel-PDF simulieren
+    sammel = tmp_path / "ista.pdf"
+    c = canvas.Canvas(str(sammel))
+    for t in ["Liegenschaft 123456789 Übersicht Nutzer 001 002 003", "Nutzer-Nr. 001 Anna Schmidt", "Folgeseite",
+              "Nutzer-Nr. 002 Jens Becker", "Nutzer-Nr. 003 Bäckerei Korn GmbH"]:
+        c.drawString(50, 800, t); c.showPage()
+    c.save()
+    mieter = db.mieter_von_objekt(daten["objekt"]["id"])
+    vor = heizpdf.vorschlag(heizpdf.seitentexte(sammel), mieter)
+    assert vor == [None, m1, m1, m2, m3]
+    dateien = heizpdf.aufteilen(sammel, vor, tmp_path / "hk", lambda mid: f"hk_{mid}.pdf")
+    assert len(PdfReader(dateien[m1]).pages) == 2
+    from bkabrechnung.einstellungen import STANDARD_VERWALTUNG
+    brief = Brief(dict(STANDARD_VERWALTUNG, ansprechpartner="Alexander Stockhausen"))
+    for erg in daten["ergebnisse"]:
+        ziel = brief.erzeuge(daten, erg, tmp_path / "out" / f"{erg.mv.id}.pdf", str(dateien.get(erg.mv.id)))
+        assert len(PdfReader(ziel).pages) >= 3
+    Path("/tmp/beispiel.pdf").write_bytes((tmp_path / "out" / f"{m1}.pdf").read_bytes())
+
+
+def test_nutzerwechsel_gleiche_nummer():
+    mieter = [{"id": 1, "nutzer_nr": "002", "name": "Jens Becker"}, {"id": 2, "nutzer_nr": "002", "name": "Lea Wagner"},
+              {"id": 3, "nutzer_nr": "001", "name": "Anna Schmidt"}]
+    texte = ["Gesamtübersicht 001 002", "Nutzer 002 Jens Becker", "Nutzer 002 Lea Wagner", "Seite 2", "Nutzer 001 Schmidt Anna"]
+    assert heizpdf.vorschlag(texte, mieter) == [None, 1, 2, 2, 3]
