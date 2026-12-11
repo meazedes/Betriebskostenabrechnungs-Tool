@@ -13,7 +13,7 @@ wb=Workbook()
 # Anleitung
 a=wb.active; a.title="Anleitung"
 lines=[("Muster-Import: Objektstammdaten für die Betriebskostenabrechnung",Font(name=F,size=14,bold=True)),
-("Version 1.1 · Stand 10.12.2026",GR),("",N),
+("Version 1.2 · Stand 10.12.2026",GR),("",N),
 ("So wird die Datei verwendet",B),
 ("1. Pro Objekt (Wirtschaftseinheit) eine Datei. Blattnamen und Spaltenüberschriften NICHT ändern – das Programm erkennt sie daran.",N),
 ("2. Blatt „Objekt“: nur Spalte B (gelb) ausfüllen. Pflichtfelder sind in Spalte C mit „ja“ gekennzeichnet.",N),
@@ -43,13 +43,13 @@ for j,h in enumerate(hdr,1):
     c=o.cell(row=1,column=j,value=h); c.font=H; c.fill=HF; c.border=BD
 fields=[
 ("Objekt-Nr","1042","ja","Interne Objektnummer aus der Verwaltungssoftware"),
-("Objektbezeichnung","Lindenstraße 12","ja","Kurzname, erscheint in der Abrechnung"),
+("Objektbezeichnung","Lindenstraße 12","nein","Anzeigename. Leer = wird aus der Adresse gebildet"),
 ("Straße","Lindenstraße","ja",""),
 ("Hausnummer","12","ja",""),
 ("PLZ","50667","ja","Als Text, damit führende Nullen erhalten bleiben"),
 ("Ort","Köln","ja",""),
 ("Ortsteil","Altstadt-Nord","nein",""),
-("Objektart","Mehrfamilienhaus","ja","Siehe Blatt „Listen“"),
+("Objektart","MFH","ja","MFH = Mehrfamilienhaus, EFH = Einfamilienhaus"),
 ("Baujahr","1965","nein",""),
 ("Anzahl Einheiten","4","ja","Muss zur Zeilenanzahl im Blatt „Einheiten“ passen (Kontrolle beim Import)"),
 ("Anzahl Gebäude","1","nein","Bei mehreren Häusern in einer Wirtschaftseinheit"),
@@ -67,7 +67,7 @@ fields=[
 ("Bank","Sparkasse KölnBonn","nein",""),
 ("Heizungsart","Zentralheizung Gas","ja","Siehe Blatt „Listen“"),
 ("Warmwasser zentral","ja","ja","ja = Warmwasserkosten nach HeizkostenV"),
-("Heizkostendienstleister","ista","nein","z. B. ista, Techem, Brunata, Minol, Kalorimeta, Eigenablesung"),
+("Heizkostendienstleister","ista","ja","Messdienstleister laut Blatt „Listen“, oder „Kein Messdienstleister“"),
 ("Liegenschafts-Nr. Dienstleister","123456789","nein","Für die Zuordnung der Heizkostenabrechnung"),
 ("Grundsteuer-Aktenzeichen","214/123/45678","nein",""),
 ("Abrechnungszeitraum Beginn","01.01.2025","ja","TT.MM.JJJJ"),
@@ -87,7 +87,8 @@ o.freeze_panes="A2"
 l=wb.create_sheet("Listen")
 lists={
 "Einheitsart":["Wohnung","Gewerbe","Büro","Praxis","Laden","Garage","Stellplatz","Tiefgaragenstellplatz","Keller","Lager","Hausmeisterwohnung","Sonstiges"],
-"Objektart":["Mehrfamilienhaus","Wohn- und Geschäftshaus","Gewerbeobjekt","Einfamilienhaus","Wohnanlage (mehrere Gebäude)"],
+"Objektart":["MFH","EFH"],
+"Messdienstleister":["Kein Messdienstleister","ista","Techem","Brunata-Metrona","Minol","Kalorimeta","KALO","Sonstiger"],
 "Heizungsart":["Zentralheizung Gas","Zentralheizung Öl","Fernwärme","Wärmepumpe","Pellets/Holz","Etagenheizung","Wärmecontracting","Keine Zentralheizung"],
 "Geschoss":["UG","EG","1. OG","2. OG","3. OG","4. OG","5. OG","6. OG","DG","Spitzboden","Außen"],
 "Lage":["links","mitte","rechts","vorne","hinten","vorne links","vorne rechts","hinten links","hinten rechts"],
@@ -146,5 +147,5 @@ def dv(sheet,formula,ref):
 dv(e,rng("Einheitsart"),"C2:C201"); dv(e,rng("Geschoss"),"E2:E201"); dv(e,rng("Lage"),"F2:F201"); dv(e,rng("ja_nein"),"P2:P201")
 d=DataValidation(type="decimal",operator="greaterThanOrEqual",formula1="0",allow_blank=True); e.add_data_validation(d); d.add("H2:K201")
 rows={o.cell(row=i,column=1).value:i for i in range(2,o.max_row+1)}
-dv(o,rng("Objektart"),f"B{rows['Objektart']}"); dv(o,rng("Heizungsart"),f"B{rows['Heizungsart']}"); dv(o,rng("ja_nein"),f"B{rows['Warmwasser zentral']}")
+dv(o,rng("Objektart"),f"B{rows['Objektart']}"); dv(o,rng("Heizungsart"),f"B{rows['Heizungsart']}"); dv(o,rng("Messdienstleister"),f"B{rows['Heizkostendienstleister']}"); dv(o,rng("ja_nein"),f"B{rows['Warmwasser zentral']}")
 wb.save("vorlagen/Muster_Stammdaten_Import.xlsx")

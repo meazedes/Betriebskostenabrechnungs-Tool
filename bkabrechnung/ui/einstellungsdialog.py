@@ -45,6 +45,9 @@ class EinstellungsDialog(QDialog):
         self.p35a = QCheckBox("Anteile nach § 35a EStG in der Abrechnung ausweisen")
         self.p35a.setChecked(werte.get("par35a", "ja") == "ja")
         f.addRow("", self.p35a)
+        self.online = QCheckBox("Adresssuche online (nur die Objektadresse wird an OpenStreetMap gesendet)")
+        self.online.setChecked(werte.get("adresse_online", "ja") == "ja")
+        f.addRow("", self.online)
         lay.addLayout(f)
         lay.addWidget(label("Brieftexte", "Abschnitt"))
         lay.addWidget(label("Platzhalter: {zeitraum} {einheit} {objekt} {betrag} {frist} {konto} {verwendung}",
@@ -76,6 +79,9 @@ class EinstellungsDialog(QDialog):
         werte["fusszeile"] = self.fuss.toPlainText().strip()
         werte["zahlungsfrist"] = str(self.frist.value())
         werte["par35a"] = "ja" if self.p35a.isChecked() else "nein"
+        werte["adresse_online"] = "ja" if self.online.isChecked() else "nein"
+        from . import adresse
+        adresse.ONLINE["an"] = self.online.isChecked()
         for k, w in self.texte.items():
             t = w.toPlainText().strip()
             werte[k] = "" if t == STANDARD_TEXTE[k] else t

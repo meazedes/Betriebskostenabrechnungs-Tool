@@ -231,6 +231,84 @@ class MieterFormular(QWidget):
             self.gespeichert.emit()
 
 
+EINHEITSARTEN = ["Wohnung", "Gewerbe", "Büro", "Praxis", "Laden", "Garage", "Stellplatz", "Tiefgaragenstellplatz",
+                 "Keller", "Lager", "Hausmeisterwohnung", "Sonstiges"]
+
+
+class EinheitFormular(QWidget):
+    gespeichert = Signal(object)
+
+    def __init__(self, db):
+        super().__init__()
+        self.db = db
+        self.eid, self.objekt_id = None, None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        f = formular()
+        self.bez = QLineEdit()
+        self.art = QComboBox()
+        self.art.addItems(EINHEITSARTEN)
+        self.geschoss, self.lage = QLineEdit(), QLineEdit()
+        self.geschoss.setPlaceholderText("z. B. EG, 1. OG")
+        self.lage.setPlaceholderText("z. B. links")
+        self.wfl, self.nfl, self.mea = BetragFeld(""), BetragFeld(""), BetragFeld("")
+        self.nutzer = QLineEdit()
+        self.nutzer.setPlaceholderText("Nutzernummer beim Messdienstleister")
+        f.addRow("Bezeichnung", self.bez)
+        f.addRow("Art", self.art)
+        f.addRow("Lage", zeile(self.geschoss, self.lage, stretch=False))
+        f.addRow("Wohnfläche m²", self.wfl)
+        f.addRow("Nutzfläche m²", self.nfl)
+        f.addRow("MEA", self.mea)
+        f.addRow("Nutzer-Nr.", self.nutzer)
+        lay.addLayout(f)
+        self.loeschen_knopf = knopf("Einheit löschen", None, self._loeschen)
+        lay.addWidget(zeile(self.loeschen_knopf, knopf("Einheit speichern", "Primaer", self.speichern)))
+
+    def lade(self, objekt_id, e: dict | None):
+        self.objekt_id, self.eid = objekt_id, (e or {}).get("id")
+        e = e or {}
+        self.bez.setText(e.get("bezeichnung") or "")
+        i = self.art.findText(e.get("art") or "Wohnung")
+        self.art.setCurrentIndex(max(0, i))
+        self.geschoss.setText(e.get("geschoss") or "")
+        self.lage.setText(e.get("lage") or "")
+        self.wfl.setze(e.get("wohnflaeche"))
+        self.nfl.setze(e.get("nutzflaeche"))
+        self.mea.setze(e.get("mea"))
+        self.nutzer.setText(e.get("nutzer_nr") or "")
+        self.loeschen_knopf.setVisible(bool(self.eid))
+        self.bez.setFocus()
+
+    def speichern(self):
+        try:
+            wfl, nfl, mea = self.wfl.wert(), self.nfl.wert(), self.mea.wert()
+        except ValueError as ex:
+            return fehler(self, str(ex))
+        if not self.bez.text().strip():
+            return fehler(self, "Bitte eine Bezeichnung eintragen, z. B. „Whg. 03“.")
+        daten = dict(bezeichnung=self.bez.text().strip(), art=self.art.currentText(),
+                     geschoss=self.geschoss.text().strip(), lage=self.lage.text().strip(),
+                     wohnflaeche=float(wfl) if wfl is not None else None,
+                     nutzflaeche=float(nfl) if nfl is not None else None,
+                     mea=float(mea) if mea is not None else None, nutzer_nr=self.nutzer.text().strip())
+        if self.eid:
+            self.db.aendern("einheiten", self.eid, daten)
+        else:
+            n = len(self.db.einheiten(self.objekt_id)) + 1
+            nrs = {e["nr"] for e in self.db.einheiten(self.objekt_id)}
+            while f"{n:02d}" in nrs:
+                n += 1
+            self.eid = self.db.einfuegen("einheiten", {**daten, "objekt_id": self.objekt_id, "nr": f"{n:02d}"})
+        self.gespeichert.emit(self.eid)
+
+    def _loeschen(self):
+        if self.eid and frage(self, "Einheit mit allen Mietverhältnissen löschen?"):
+            self.db.loeschen("einheiten", self.eid)
+            self.eid = None
+            self.gespeichert.emit(None)
+
+
 class EinheitenSeite(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -249,7 +327,12 @@ class EinheitenSeite(QWidget):
         self.karten.setSpacing(12)
         self.karten.setAlignment(Qt.AlignTop)
         links.setWidget(self.karten_widget)
-        h.addWidget(links, 3)
+        lw = QWidget()
+        ll = QVBoxLayout(lw)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(links, 1)
+        ll.addWidget(zeile(knopf("Einheit hinzufügen", None, self._einheit_neu)))
+        h.addWidget(lw, 3)
 
         rechts = QScrollArea()
         rechts.setWidgetResizable(True)
@@ -258,8 +341,18 @@ class EinheitenSeite(QWidget):
         p, lay = panel()
         self.titel = label("Einheit wählen", "Abschnitt")
         self.info = label("", "Hinweis")
-        lay.addWidget(self.titel)
+        self.bearbeiten_knopf = knopf("Einheit bearbeiten", "Leise", self._einheit_bearbeiten)
+        lay.addWidget(zeile(self.titel, self.bearbeiten_knopf))
         lay.addWidget(self.info)
+        self.einheit_form = EinheitFormular(self.db)
+        self.einheit_form.gespeichert.connect(self._einheit_gespeichert)
+        self.einheit_form.setVisible(False)
+        lay.addWidget(self.einheit_form)
+        self.mieter_bereich = QWidget()
+        mb = QVBoxLayout(self.mieter_bereich)
+        mb.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.mieter_bereich)
+        lay = mb
         lay.addWidget(label("Mietverhältnisse", "Abschnitt"))
         self.liste = QListWidget()
         self.liste.setMaximumHeight(130)
@@ -270,7 +363,7 @@ class EinheitenSeite(QWidget):
         self.formular.gespeichert.connect(self._nach_speichern)
         self.formular.setVisible(False)
         lay.addWidget(self.formular)
-        lay.addStretch(1)
+        p.layout().addStretch(1)
         rechts.setWidget(p)
         h.addWidget(rechts, 2)
         self._karten: dict[int, Karte] = {}
@@ -289,6 +382,8 @@ class EinheitenSeite(QWidget):
         while self.karten.count():
             w = self.karten.takeAt(0).widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         self._karten = {}
         spalten = self._spalten()
@@ -298,14 +393,18 @@ class EinheitenSeite(QWidget):
             self.karten.addWidget(k, i // spalten, i % spalten)
             self._karten[e["id"]] = k
         if not self._karten:
-            self.karten.addWidget(label("Dieses Objekt hat noch keine Einheiten. Bitte die Stammdaten per "
-                                        "Excel importieren.", "Hinweis"), 0, 0)
+            self.karten.addWidget(label("Dieses Objekt hat noch keine Einheiten. Über „Einheit hinzufügen“ "
+                                        "anlegen oder die Stammdaten per Excel importieren.", "Hinweis"), 0, 0)
 
     def _spalten(self):
         return max(1, (self._links.viewport().width() - 10) // 225)
 
     def waehle(self, eid):
         self.eid = eid
+        if self.einheit_form.isVisible():
+            self.einheit_form.setVisible(False)
+            self.mieter_bereich.setVisible(True)
+            self.bearbeiten_knopf.setText("Einheit bearbeiten")
         for k_id, k in self._karten.items():
             k.setze_aktiv(k_id == eid)
         e = self.db.eins("SELECT * FROM einheiten WHERE id=?", eid)
@@ -332,6 +431,38 @@ class EinheitenSeite(QWidget):
             self._mieter_gewaehlt(len(self._mieter) - 1)
         else:
             self._neu()
+
+    def _einheit_bearbeiten(self):
+        an = not self.einheit_form.isVisible()
+        self.einheit_form.setVisible(an)
+        self.mieter_bereich.setVisible(not an)
+        self.bearbeiten_knopf.setText("Abbrechen" if an else "Einheit bearbeiten")
+        if an:
+            self.einheit_form.lade(self.objekt_id, self.db.eins("SELECT * FROM einheiten WHERE id=?", self.eid))
+
+    def _einheit_neu(self):
+        if not self.objekt_id:
+            return
+        for k in self._karten.values():
+            k.setze_aktiv(False)
+        self.titel.setText("Neue Einheit")
+        self.info.setText("")
+        self.einheit_form.setVisible(True)
+        self.mieter_bereich.setVisible(False)
+        self.bearbeiten_knopf.setText("Abbrechen")
+        self.einheit_form.lade(self.objekt_id, None)
+
+    def _einheit_gespeichert(self, eid):
+        self.einheit_form.setVisible(False)
+        self.mieter_bereich.setVisible(True)
+        self.bearbeiten_knopf.setText("Einheit bearbeiten")
+        self.eid = eid
+        self._karten_bauen()
+        if eid:
+            self.waehle(eid)
+        elif self._karten:
+            self.waehle(next(iter(self._karten)))
+        self.app.meldung("Einheit gespeichert." if eid else "Einheit gelöscht.")
 
     def _mieter_gewaehlt(self, row):
         if 0 <= row < len(self._mieter):

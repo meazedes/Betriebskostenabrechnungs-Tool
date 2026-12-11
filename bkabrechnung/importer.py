@@ -15,7 +15,7 @@ OBJEKT_FELDER = {
     "Grundsteuer-Aktenzeichen": "grundsteuer_az", "Abrechnungszeitraum Beginn": "zeitraum_beginn",
     "Abrechnungszeitraum Ende": "zeitraum_ende", "Bemerkung": "bemerkung",
 }
-PFLICHT_OBJEKT = ["Objektbezeichnung", "Straße", "Hausnummer", "PLZ", "Ort"]
+PFLICHT_OBJEKT = ["Straße", "Hausnummer", "PLZ", "Ort"]
 
 VERMIETER_FELDER = {
     "Vermieter Name": "name", "Vermieter Namenszusatz": "name2", "Vermieter Straße + Nr.": "strasse",
@@ -86,6 +86,14 @@ def lese_excel(pfad) -> tuple[dict, list[dict], list[str]]:
             objekt[OBJEKT_FELDER[feld]] = _text(wert)
         elif feld in VERMIETER_FELDER:
             vermieter[VERMIETER_FELDER[feld]] = _text(wert)
+    from .katalog import dienstleister_normal, objektart_kurz
+    objekt["objektart"] = objektart_kurz(objekt.get("objektart", ""))
+    objekt["hk_dienstleister"] = dienstleister_normal(objekt.get("hk_dienstleister", ""))
+    if objekt.get("ww_zentral"):
+        objekt["ww_zentral"] = "ja" if objekt["ww_zentral"].lower().startswith(("j", "y", "1", "x")) else "nein"
+    if not objekt.get("bezeichnung"):
+        objekt["bezeichnung"] = ", ".join(x for x in (" ".join(x for x in (objekt.get("strasse"), objekt.get("hausnr")) if x),
+                                                     objekt.get("ort")) if x)
     fehlend = [f for f in PFLICHT_OBJEKT if not objekt.get(OBJEKT_FELDER[f])]
     if fehlend:
         raise ImportFehler("Pflichtfelder im Blatt „Objekt“ fehlen: " + ", ".join(fehlend))

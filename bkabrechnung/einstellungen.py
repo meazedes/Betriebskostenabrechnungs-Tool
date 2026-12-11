@@ -13,6 +13,7 @@ STANDARD_VERWALTUNG = {
     "logo_pfad": "",
     "zahlungsfrist": "30",
     "par35a": "ja",
+    "adresse_online": "ja",
 }
 FELDER = list(STANDARD_VERWALTUNG) + ["text_einleitung", "text_nachzahlung", "text_guthaben",
                                       "text_schluss", "text_gruss"]

@@ -209,6 +209,10 @@ class Brief:
         heute = date.today()
         frist = heute + timedelta(days=int(vw.get("zahlungsfrist") or 30))
         tx = {k: (vw.get(k) or v) for k, v in STANDARD_TEXTE.items()}
+        self.mit_hk = (daten["abr"].get("hk_modus") or "extern") != "keine"
+        if not self.mit_hk and not vw.get("text_einleitung"):
+            tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebskosten für den Zeitraum {zeitraum} "
+                                     "für Ihre Mieteinheit {einheit}, {objekt}. Die Einzelaufstellung liegt bei.")
         konto = ", ".join(x for x in (vermieter.get("kontoinhaber") or vermieter.get("name"),
                                       f"IBAN {vermieter['iban']}" if vermieter.get("iban") else "",
                                       vermieter.get("bank")) if x)
@@ -220,6 +224,7 @@ class Brief:
 
         buf = io.BytesIO()
         titel = f"Betriebskostenabrechnung {daten['ende'].year} – {m['name']}"
+        ueberschrift = "Betriebs- und Heizkostenabrechnung" if self.mit_hk else "Betriebskostenabrechnung"
         doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm,
                               topMargin=20 * mm, bottomMargin=30 * mm, title=titel,
                               author=vw.get("firma", ""))
@@ -231,7 +236,7 @@ class Brief:
             PageTemplate("folge", [f2], onPage=lambda c, d: self._fuss(c, d, vermieter)),
         ])
         st = [NextPageTemplate("folge")]
-        st.append(Paragraph(f"Betriebs- und Heizkostenabrechnung {daten['ende'].year}", s["b"]))
+        st.append(Paragraph(f"{ueberschrift} {daten['ende'].year}", s["b"]))
         st.append(Paragraph(_p(f"{objekt_text} · {einheit_name} · Zeitraum {zeitraum}"), s["k"]))
         st.append(Spacer(1, 6 * mm))
         st.append(Paragraph(_p(anrede(m)), s["n"]))
@@ -265,8 +270,9 @@ class Brief:
         st += [Spacer(1, 8 * mm), Paragraph("Hinweise zur Abrechnung", s["tb"]), Spacer(1, 1 * mm),
                Paragraph("Die Kosten werden nach dem angegebenen Umlageschlüssel auf die Einheiten verteilt. "
                          "Bei einem Mieterwechsel erfolgt die Aufteilung monatsweise. Kosten für Zeiten ohne "
-                         "Vermietung trägt der Vermieter. Die Heiz- und Warmwasserkosten ermittelt der "
-                         "Messdienstleister nach der Heizkostenverordnung. Seine Abrechnung liegt bei.", s["k"])]
+                         "Vermietung trägt der Vermieter."
+                         + (" Die Heiz- und Warmwasserkosten ermittelt der Messdienstleister nach der "
+                            "Heizkostenverordnung. Seine Abrechnung liegt bei." if self.mit_hk else ""), s["k"])]
         doc.build(st)
 
         writer = PdfWriter()
@@ -298,9 +304,10 @@ class Brief:
 
     def _zusammenfassung(self, erg):
         s = self.s
-        rows = [[Paragraph("Ihre Betriebskosten", s["t"]), Paragraph(euro(erg.summe_bk), s["tr"])],
-                [Paragraph("Ihre Heiz- und Warmwasserkosten", s["t"]), Paragraph(euro(erg.summe_hk), s["tr"])],
-                [Paragraph("abzüglich Ihrer Vorauszahlungen", s["t"]), Paragraph("− " + euro(erg.summe_vz), s["tr"])],
+        rows = [[Paragraph("Ihre Betriebskosten", s["t"]), Paragraph(euro(erg.summe_bk), s["tr"])]]
+        if self.mit_hk:
+            rows.append([Paragraph("Ihre Heiz- und Warmwasserkosten", s["t"]), Paragraph(euro(erg.summe_hk), s["tr"])])
+        rows += [[Paragraph("abzüglich Ihrer Vorauszahlungen", s["t"]), Paragraph("− " + euro(erg.summe_vz), s["tr"])],
                 [Paragraph(self._ergebnis_text(erg), s["tb"]), Paragraph(euro(abs(erg.saldo)), s["tbr"])]]
         return self._tabelle(rows, [120 * mm, 50 * mm], kopf=False)
 
@@ -329,12 +336,15 @@ class Brief:
         vz_bk, vz_hk = erg.mv.vz_bk or 0, erg.mv.vz_hk or 0
         rows = [[Paragraph("Ergebnis", s["th"]), Paragraph("Betrag", s["thr"])],
                 [Paragraph("Betriebskosten laut Einzelaufstellung", s["t"]), Paragraph(euro(erg.summe_bk), s["tr"])],
-                [Paragraph("Heiz- und Warmwasserkosten laut Heizkostenabrechnung (Anlage)", s["t"]),
-                 Paragraph(euro(erg.summe_hk), s["tr"])],
-                [Paragraph("Gesamtkosten", s["tb"]), Paragraph(euro(erg.summe_kosten), s["tbr"])],
-                [Paragraph("Vorauszahlungen Betriebskosten", s["t"]), Paragraph("− " + euro(vz_bk), s["tr"])],
-                [Paragraph("Vorauszahlungen Heizkosten", s["t"]), Paragraph("− " + euro(vz_hk), s["tr"])],
-                [Paragraph(self._ergebnis_text(erg), s["tb"]), Paragraph(euro(abs(erg.saldo)), s["tbr"])]]
+                ]
+        if self.mit_hk:
+            rows.append([Paragraph("Heiz- und Warmwasserkosten laut Heizkostenabrechnung (Anlage)", s["t"]),
+                         Paragraph(euro(erg.summe_hk), s["tr"])])
+        rows += [[Paragraph("Gesamtkosten", s["tb"]), Paragraph(euro(erg.summe_kosten), s["tbr"])],
+                 [Paragraph("Vorauszahlungen Betriebskosten", s["t"]), Paragraph("− " + euro(vz_bk), s["tr"])]]
+        if self.mit_hk or vz_hk:
+            rows.append([Paragraph("Vorauszahlungen Heizkosten", s["t"]), Paragraph("− " + euro(vz_hk), s["tr"])])
+        rows.append([Paragraph(self._ergebnis_text(erg), s["tb"]), Paragraph(euro(abs(erg.saldo)), s["tbr"])])
         return [self._tabelle(rows, [120 * mm, 50 * mm])]
 
     def _par35a(self, erg):

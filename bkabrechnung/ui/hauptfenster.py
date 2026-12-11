@@ -20,6 +20,8 @@ class Hauptfenster(QMainWindow):
         super().__init__()
         self.db = db
         self.objekt_id = None
+        from . import adresse
+        adresse.ONLINE["an"] = db.einstellung("adresse_online", "ja") == "ja"
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1440, 900)
         zentral = QWidget()
@@ -31,7 +33,8 @@ class Hauptfenster(QMainWindow):
         # Seitenleiste
         leiste = QWidget()
         leiste.setObjectName("Seitenleiste")
-        leiste.setFixedWidth(280)
+        leiste.setMinimumWidth(290)
+        leiste.setMaximumWidth(340)
         sl = QVBoxLayout(leiste)
         sl.setContentsMargins(18, 20, 18, 18)
         sl.setSpacing(10)
@@ -46,7 +49,8 @@ class Hauptfenster(QMainWindow):
         self.objekte = QListWidget()
         self.objekte.currentItemChanged.connect(self._objekt_gewaehlt)
         sl.addWidget(self.objekte, 1)
-        sl.addWidget(knopf("Excel-Stammdaten importieren", "Primaer", self._import))
+        sl.addWidget(knopf("Excel importieren", "Primaer", self._import))
+        sl.addWidget(knopf("Objekt manuell anlegen", None, self._neu))
         sl.addWidget(knopf("Einstellungen", None, self._einstellungen))
         self.status = label("", "Hinweis")
         sl.addWidget(self.status)
@@ -78,7 +82,7 @@ class Hauptfenster(QMainWindow):
         self.nav.idClicked.connect(self._seite)
         il.addLayout(nav)
         self.leer = label("Noch kein Objekt vorhanden. Importieren Sie die Stammdaten über die Muster-Excel "
-                          "(Button links unten).", "Hinweis")
+                          "oder legen Sie ein Objekt manuell an (Buttons links unten).", "Hinweis")
         il.addWidget(self.leer)
         il.addWidget(self.stapel, 1)
         h.addWidget(inhalt, 1)
@@ -154,3 +158,11 @@ class Hauptfenster(QMainWindow):
 
     def _einstellungen(self):
         EinstellungsDialog(self, self.db).exec()
+
+    def _neu(self):
+        from .neuesobjekt import NeuesObjektDialog
+        dlg = NeuesObjektDialog(self, self.db)
+        if dlg.exec() and dlg.objekt_id:
+            self.nav.button(0).setChecked(True)
+            self.objekte_neu_laden(dlg.objekt_id)
+            self.meldung("Objekt angelegt. Bitte Flächen der Einheiten ergänzen.")

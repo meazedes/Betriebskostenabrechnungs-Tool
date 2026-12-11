@@ -64,8 +64,11 @@ def lade_abrechnung(db, abrechnung_id: int):
     einheiten = [calc.Einheit(e["id"], e["bezeichnung"] or e["nr"], e["wohnflaeche"], e["nutzflaeche"], e["mea"])
                  for e in einheiten_db]
     mvs, mieter_db = [], {}
+    ohne_hk = (abr.get("hk_modus") or "extern") == "keine"
     for m in db.mieter_von_objekt(abr["objekt_id"]):
         am = db.abr_mieter(abrechnung_id, m["id"])
+        if ohne_hk:
+            am = {**am, "heizkosten": None, "hk_pdf": None}
         vbk, vhk = berechnete_vz(m, beginn, ende)
         mvs.append(calc.Mietverhaeltnis(
             m["id"], m["einheit_id"], m["name"], parse_datum(m["einzug"]), parse_datum(m["auszug"]),

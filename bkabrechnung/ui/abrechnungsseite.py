@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDate
 
 from .. import einstellungen, service
 from ..db import datenordner
-from ..katalog import KOSTENARTEN, SCHLUESSEL, STANDARD_SCHLUESSEL
+from ..katalog import HK_MODI, KOSTENARTEN, SCHLUESSEL, STANDARD_SCHLUESSEL
 from ..pdf import Brief
 from ..service import fmt_datum, parse_datum
 from .hilfen import (BetragFeld, betrag_parse, betrag_text, fehler, formular, frage, knopf, label, panel, zeile)
@@ -51,6 +51,15 @@ def dateiname(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_")
 
 
+def hk_modus_combo() -> QComboBox:
+    cb = QComboBox()
+    for k, t in HK_MODI:
+        cb.addItem(t, k)
+        if k == "programm":
+            cb.model().item(cb.count() - 1).setEnabled(False)
+    return cb
+
+
 class NeueAbrechnungDialog(QDialog):
     def __init__(self, parent, vorschlag_beginn: date):
         super().__init__(parent)
@@ -68,6 +77,9 @@ class NeueAbrechnungDialog(QDialog):
         f.addRow("Beginn", self.beginn)
         f.addRow("Ende", self.ende)
         lay.addLayout(f)
+        lay.addWidget(label("Heizkosten", "Hinweis"))
+        self.hk_modus = hk_modus_combo()
+        lay.addWidget(self.hk_modus)
         self.uebernehmen = QComboBox()
         lay.addWidget(label("Kostenpositionen übernehmen aus", "Hinweis"))
         lay.addWidget(self.uebernehmen)
@@ -113,6 +125,8 @@ class KostenTeil(QWidget):
         self.kostenart.activated.connect(self._kostenart_gewaehlt)
         self.kostenart.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.kostenart.setMinimumContentsLength(24)
+        self.kostenart.view().setTextElideMode(Qt.ElideNone)
+        self.kostenart.view().setMinimumWidth(self.kostenart.view().sizeHintForColumn(0) + 40)
         self.bezeichnung = QLineEdit()
         self.betrag = BetragFeld()
         self.schluessel = QComboBox()
@@ -433,7 +447,8 @@ class ErgebnisTeil(QWidget):
         hinweise = list(d["hinweise"])
         if not d["kosten"]:
             hinweise.append("Es sind noch keine Kostenpositionen erfasst.")
-        ohne_hk = [e.mv.name for e in d["ergebnisse"] if not d["mieter"][e.mv.id].get("hk_pdf")]
+        hk = self.seite.hk_aktiv()
+        ohne_hk = [e.mv.name for e in d["ergebnisse"] if hk and not d["mieter"][e.mv.id].get("hk_pdf")]
         if ohne_hk:
             hinweise.append("Ohne Heizkostenabrechnung als Anlage: " + ", ".join(ohne_hk))
         if not d.get("vermieter", {}).get("iban"):
@@ -453,7 +468,7 @@ class ErgebnisTeil(QWidget):
             self.t.setItem(r, 5, _item(betrag_text(e.summe_vz) + " €", True))
             art = "Nachzahlung" if e.saldo > 0 else "Guthaben" if e.saldo < 0 else ""
             self.t.setItem(r, 6, _item(f"{art} {betrag_text(abs(e.saldo))} €".strip(), True))
-            self.t.setItem(r, 7, _item("ja" if d["mieter"][e.mv.id].get("hk_pdf") else "fehlt"))
+            self.t.setItem(r, 7, _item("ja" if d["mieter"][e.mv.id].get("hk_pdf") else "fehlt" if hk else "–"))
         leer = {k: v for k, v in d["leerstand"].items() if v}
         if leer:
             teile = [f"{d['einheiten'][k]['bezeichnung'] or d['einheiten'][k]['nr']} {betrag_text(v)} €"
@@ -520,6 +535,10 @@ class AbrechnungSeite(QWidget):
         lay.addWidget(zeile(label("Abrechnung", "Abschnitt"), self.wahl,
                             knopf("Neue Abrechnung", None, self._neu),
                             knopf("Löschen", "Leise", self._loeschen)))
+        self.hk_modus = hk_modus_combo()
+        self.hk_modus.activated.connect(self._hk_modus_geaendert)
+        self.hk_zeile = zeile(label("Heizkosten:", "Hinweis"), self.hk_modus)
+        lay.addWidget(self.hk_zeile)
         self.reiter = QButtonGroup(self)
         self.reiter.setExclusive(True)
         leiste = QHBoxLayout()
@@ -567,12 +586,31 @@ class AbrechnungSeite(QWidget):
             self.aid = None
         self.leer.setVisible(not abr)
         self.stapel.setVisible(bool(abr))
+        self.hk_zeile.setVisible(bool(abr))
         for b in self.reiter.buttons():
             b.setVisible(bool(abr))
+        self._hk_reiter_anpassen()
 
     def _abrechnung_gewaehlt(self, aid):
         self.aid = aid
+        a = self.db.eins("SELECT * FROM abrechnungen WHERE id=?", aid) or {}
+        self.hk_modus.setCurrentIndex(max(0, self.hk_modus.findData(a.get("hk_modus") or "extern")))
+        self._hk_reiter_anpassen()
         self._reiter(self.reiter.checkedId())
+
+    def hk_aktiv(self) -> bool:
+        return self.hk_modus.currentData() != "keine"
+
+    def _hk_reiter_anpassen(self):
+        self.reiter.button(1).setVisible(bool(self.aid) and self.hk_aktiv())
+        if not self.hk_aktiv() and self.reiter.checkedId() == 1:
+            self.reiter.button(0).setChecked(True)
+
+    def _hk_modus_geaendert(self):
+        if self.aid:
+            self.db.aendern("abrechnungen", self.aid, {"hk_modus": self.hk_modus.currentData()})
+            self._hk_reiter_anpassen()
+            self._reiter(self.reiter.checkedId())
 
     def _reiter(self, i):
         self.stapel.setCurrentIndex(i)
@@ -589,6 +627,9 @@ class AbrechnungSeite(QWidget):
             e = parse_datum(letzte[0]["ende"])
             vorschlag = date(e.year + (e.month == 12), e.month % 12 + 1, 1)
         dlg = NeueAbrechnungDialog(self, vorschlag)
+        ohne = (o.get("hk_dienstleister") or "").startswith("Kein") or o.get("heizungsart") in (
+            "Etagenheizung", "Keine Zentralheizung")
+        dlg.hk_modus.setCurrentIndex(dlg.hk_modus.findData("keine" if ohne else "extern"))
         dlg.uebernehmen.addItem("nicht übernehmen", None)
         for a in letzte:
             dlg.uebernehmen.addItem(f"{fmt_datum(parse_datum(a['beginn']))} bis {fmt_datum(parse_datum(a['ende']))}", a["id"])
@@ -599,7 +640,8 @@ class AbrechnungSeite(QWidget):
         b, e = dlg.beginn.date().toPython(), dlg.ende.date().toPython()
         if e < b or (e.year - b.year) * 12 + e.month - b.month >= 12:
             return fehler(self, "Der Abrechnungszeitraum darf höchstens 12 Monate umfassen.")
-        aid = self.db.einfuegen("abrechnungen", dict(objekt_id=self.objekt_id, beginn=b.isoformat(), ende=e.isoformat()))
+        aid = self.db.einfuegen("abrechnungen", dict(objekt_id=self.objekt_id, beginn=b.isoformat(), ende=e.isoformat(),
+                                                     hk_modus=dlg.hk_modus.currentData()))
         quelle = dlg.uebernehmen.currentData()
         if quelle:
             for k in self.db.kosten(quelle):

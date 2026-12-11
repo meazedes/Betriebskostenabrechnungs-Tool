@@ -31,3 +31,33 @@ SCHLUESSEL = {
     "direkt": ("Direktzuordnung", "€"),
 }
 STANDARD_SCHLUESSEL = "flaeche"  # § 556a Abs. 1 BGB
+
+OBJEKTARTEN = [("MFH", "Mehrfamilienhaus (MFH)"), ("EFH", "Einfamilienhaus (EFH)")]
+HEIZUNGSARTEN = ["Zentralheizung Gas", "Zentralheizung Öl", "Fernwärme", "Wärmepumpe", "Pellets/Holz",
+                 "Etagenheizung", "Wärmecontracting", "Keine Zentralheizung"]
+MESSDIENSTLEISTER = ["Kein Messdienstleister", "ista", "Techem", "Brunata-Metrona", "Minol", "Kalorimeta",
+                     "KALO", "Sonstiger"]
+
+
+def objektart_kurz(text: str) -> str:
+    t = (text or "").strip().lower()
+    if t in ("efh",) or "einfamilien" in t:
+        return "EFH"
+    return "MFH"
+
+
+def dienstleister_normal(text: str) -> str:
+    t = (text or "").strip()
+    if not t or t.lower() in ("kein", "keiner", "nein", "-", "eigenablesung", "kein messdienstleister"):
+        return MESSDIENSTLEISTER[0]
+    for m in MESSDIENSTLEISTER[1:]:
+        if m.lower().split("-")[0] in t.lower():
+            return m
+    return "Sonstiger"
+
+# Wie die Heizkosten in die Abrechnung kommen
+HK_MODI = [
+    ("extern", "Abrechnung des Messdienstleisters beifügen"),
+    ("keine", "Keine Heizkostenabrechnung (z. B. Etagenheizung)"),
+    ("programm", "Im Programm erstellen (folgt in einer späteren Version)"),
+]

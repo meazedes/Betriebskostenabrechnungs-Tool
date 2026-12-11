@@ -55,7 +55,16 @@ class DB:
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA foreign_keys = ON")
         self.con.executescript(SCHEMA)
+        self._migrieren()
         self.con.commit()
+
+    def _spalte_fehlt(self, tabelle, spalte):
+        return spalte not in {r[1] for r in self.con.execute(f"PRAGMA table_info({tabelle})")}
+
+    def _migrieren(self):
+        """Ältere Datenbanken still auf den aktuellen Stand bringen."""
+        if self._spalte_fehlt("abrechnungen", "hk_modus"):
+            self.con.execute("ALTER TABLE abrechnungen ADD COLUMN hk_modus TEXT DEFAULT 'extern'")
 
     # --- allgemein
     def alle(self, sql, *args):

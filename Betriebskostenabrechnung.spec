@@ -7,7 +7,7 @@ a = Analysis(
     datas=[("bkabrechnung/assets", "bkabrechnung/assets")],
     hiddenimports=[],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.Qt3DCore",
-              "PySide6.QtMultimedia", "PySide6.QtNetwork", "unittest", "pytest"],
+              "PySide6.QtMultimedia", "unittest", "pytest"],
     noarchive=False,
 )
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)

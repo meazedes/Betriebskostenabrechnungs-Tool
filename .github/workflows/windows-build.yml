@@ -19,6 +19,8 @@ jobs:
           python-version: "3.13"
       - name: Abhängigkeiten installieren
         run: pip install -r requirements-dev.txt
+      - name: PLZ-Verzeichnis laden (GeoNames, CC BY 4.0)
+        run: python tools/plz_erzeugen.py
       - name: Tests
         run: python -m pytest -q tests
         env:
