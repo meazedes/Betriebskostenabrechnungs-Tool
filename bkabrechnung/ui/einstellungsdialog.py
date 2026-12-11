@@ -17,6 +17,8 @@ class EinstellungsDialog(QDialog):
         aussen = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        from PySide6.QtCore import Qt
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inhalt = QWidget()
         scroll.setWidget(inhalt)
         aussen.addWidget(scroll)
@@ -45,10 +47,22 @@ class EinstellungsDialog(QDialog):
         self.p35a = QCheckBox("Anteile nach § 35a EStG in der Abrechnung ausweisen")
         self.p35a.setChecked(werte.get("par35a", "ja") == "ja")
         f.addRow("", self.p35a)
-        self.online = QCheckBox("Adresssuche online (nur die Objektadresse wird an OpenStreetMap gesendet)")
+        self.online = QCheckBox("Adresssuche online (sendet nur die Objektadresse)")
         self.online.setChecked(werte.get("adresse_online", "ja") == "ja")
         f.addRow("", self.online)
         lay.addLayout(f)
+        lay.addWidget(label("Updates", "Abschnitt"))
+        from .. import updater
+        lay.addWidget(label(f"Installiert: Version {updater.version_text(updater.aktuelle_version())}. "
+                            "Mit dem GitHub-Zugangsschlüssel prüft das Programm beim Start, ob es eine neue "
+                            "Version gibt. Der Schlüssel wird nur auf diesem PC gespeichert und verschlüsselt.",
+                            "Hinweis"))
+        fu = formular()
+        self.token = QLineEdit(updater.token_laden(db))
+        self.token.setEchoMode(QLineEdit.Password)
+        self.token.setPlaceholderText("github_pat_…")
+        fu.addRow("Zugangsschlüssel", zeile(self.token, knopf("Jetzt prüfen", None, self._pruefen), stretch=False))
+        lay.addLayout(fu)
         lay.addWidget(label("Brieftexte", "Abschnitt"))
         lay.addWidget(label("Platzhalter: {zeitraum} {einheit} {objekt} {betrag} {frist} {konto} {verwendung}",
                             "Hinweis"))
@@ -69,6 +83,11 @@ class EinstellungsDialog(QDialog):
         bb.rejected.connect(self.reject)
         aussen.addWidget(bb)
 
+    def _pruefen(self):
+        from .. import updater
+        updater.token_speichern(self.db, self.token.text())
+        self.parent().updates.pruefen(still=False)
+
     def _logo(self):
         pfad, _ = QFileDialog.getOpenFileName(self, "Logo wählen", "", "Bilder (*.png *.jpg *.jpeg)")
         if pfad:
@@ -86,4 +105,6 @@ class EinstellungsDialog(QDialog):
             t = w.toPlainText().strip()
             werte[k] = "" if t == STANDARD_TEXTE[k] else t
         einstellungen.speichere(self.db, werte)
+        from .. import updater
+        updater.token_speichern(self.db, self.token.text())
         self.accept()

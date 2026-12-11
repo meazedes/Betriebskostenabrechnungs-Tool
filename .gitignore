@@ -6,3 +6,4 @@ paket/
 *.zip
 .pytest_cache/
 bkabrechnung/assets/plz_de.tsv
+bkabrechnung/_build.py

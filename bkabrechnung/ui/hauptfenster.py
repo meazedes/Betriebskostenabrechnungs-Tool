@@ -54,6 +54,8 @@ class Hauptfenster(QMainWindow):
         sl.addWidget(knopf("Einstellungen", None, self._einstellungen))
         self.status = label("", "Hinweis")
         sl.addWidget(self.status)
+        from .. import updater
+        sl.addWidget(label(f"Version {updater.version_text(updater.aktuelle_version())}", "Hinweis"))
         h.addWidget(leiste)
 
         # Inhalt
@@ -87,6 +89,9 @@ class Hauptfenster(QMainWindow):
         il.addWidget(self.stapel, 1)
         h.addWidget(inhalt, 1)
         self.objekte_neu_laden(None)
+        from .update_ui import UpdatePruefer
+        self.updates = UpdatePruefer(self, db)
+        QTimer.singleShot(2500, lambda: self.updates.pruefen(still=True))
 
     def meldung(self, text):
         self.status.setText(text)

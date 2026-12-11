@@ -19,6 +19,9 @@ jobs:
           python-version: "3.13"
       - name: Abhängigkeiten installieren
         run: pip install -r requirements-dev.txt
+      - name: Build-Nummer eintragen
+        shell: pwsh
+        run: '"BUILD = ${{ github.run_number }}" | Out-File -Encoding utf8 bkabrechnung/_build.py'
       - name: PLZ-Verzeichnis laden (GeoNames, CC BY 4.0)
         run: python tools/plz_erzeugen.py
       - name: Tests
