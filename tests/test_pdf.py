@@ -58,7 +58,9 @@ def test_pdf_und_aufteilung(tmp_path):
     for erg in daten["ergebnisse"]:
         ziel = brief.erzeuge(daten, erg, tmp_path / "out" / f"{erg.mv.id}.pdf", str(dateien.get(erg.mv.id)))
         assert len(PdfReader(ziel).pages) >= 3
-    Path("/tmp/beispiel.pdf").write_bytes((tmp_path / "out" / f"{m1}.pdf").read_bytes())
+    import os
+    if os.environ.get("BEISPIEL_PDF"):
+        Path(os.environ["BEISPIEL_PDF"]).write_bytes((tmp_path / "out" / f"{m1}.pdf").read_bytes())
 
 
 def test_nutzerwechsel_gleiche_nummer():
