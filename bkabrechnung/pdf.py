@@ -19,7 +19,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table,
-                                TableStyle, NextPageTemplate, PageBreak, KeepTogether)
+                                TableStyle, NextPageTemplate, PageBreak, KeepTogether, CondPageBreak)
 from xml.sax.saxutils import escape
 
 from . import ressource
@@ -314,7 +314,7 @@ class Brief:
         st += [Spacer(1, 6 * mm), KeepTogether(self._ergebnis(erg))]
         if vw.get("par35a", "ja") == "ja" and erg.summe_haushaltsnah > 0:
             st += [Spacer(1, 8 * mm), KeepTogether(self._par35a(erg))]
-        st += [Spacer(1, 8 * mm), Paragraph("Hinweise zur Abrechnung", s["tb"]), Spacer(1, 1 * mm),
+        st += [Spacer(1, 8 * mm), CondPageBreak(30 * mm), Paragraph("Hinweise zur Abrechnung", s["tb"]), Spacer(1, 1 * mm),
                Paragraph("Die Kosten werden nach dem angegebenen Umlageschlüssel auf die Einheiten verteilt. "
                          "Bei einem Mieterwechsel erfolgt die Aufteilung monatsweise. Kosten für Zeiten ohne "
                          "Vermietung trägt der Vermieter."
@@ -324,6 +324,8 @@ class Brief:
                             "Heizkostenverordnung. Seine Abrechnung liegt bei." if self.mit_hk else ""), s["k"])]
         if hk_programm:
             st += self._hk_teil(daten, erg)
+        if vw.get("erlaeuterungen", "ja") == "ja":
+            st += self._erlaeuterungen(hk_programm, self.mit_hk)
         doc.build(st)
 
         writer = PdfWriter()
@@ -346,6 +348,11 @@ class Brief:
                 ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINIE)]
         if kopf:
             stil += [("LINEBELOW", (0, 0), (-1, 0), 0.8, KOENIGSBLAU)]
+        if len(daten) > 1:
+            # Summenzeile nie allein auf eine neue Seite, mindestens zwei Zeilen davor mitnehmen
+            stil += [("NOSPLIT", (0, max(1 if kopf else 0, len(daten) - summenzeilen - 2)), (-1, -1))]
+            if kopf and len(daten) > 3:
+                stil += [("NOSPLIT", (0, 0), (-1, 2))]  # Kopf nie ohne Inhaltszeilen
         if summenzeilen:
             stil += [("LINEABOVE", (0, -summenzeilen), (-1, -summenzeilen), 0.8, KOENIGSBLAU),
                      ("BACKGROUND", (0, -summenzeilen), (-1, -1), colors.HexColor("#F2F3FA"))]
@@ -446,10 +453,10 @@ class Brief:
                          Paragraph(f"{w['co2_vermieter_proz']} % von {euro(r.co2_anteil)}", s["t"]),
                          Paragraph("− " + euro(r.co2_vermieter), s["tr"])])
         rows.append([Paragraph("Ihre Heiz- und Warmwasserkosten", s["tb"]), "", Paragraph(euro(r.endbetrag), s["tbr"])])
-        st += [Paragraph("Ihre Kosten", s["tb"]), Spacer(1, 1.5 * mm),
+        st += [Paragraph("Ihre Kosten", s["tb"]), Spacer(1, 2.5 * mm),
                self._tabelle(rows, [58 * mm, 82 * mm, 30 * mm], summenzeilen=1), Spacer(1, 3 * mm)]
         from . import pdf_grafik as gr
-        st += [gr.balken([(z.text, float(z.betrag), euro(z.betrag), True) for z in r.zeilen]), Spacer(1, 6 * mm)]
+        st += [gr.balken([(z.text, float(z.betrag), euro(z.betrag), True) for z in r.zeilen]), Spacer(1, 10 * mm)]
 
         # 2. Gesamtkosten der Liegenschaft
         rows = [[Paragraph("Gesamtkosten der Heizanlage", s["th"]), Paragraph("Betrag", s["thr"])]]
@@ -471,8 +478,8 @@ class Brief:
         for k, v in w["nebenkosten"].items():
             rows.append(self._zw(_p(k), euro(v)))
         rows.append(self._zw("Gesamtkosten Heizung und Warmwasser", euro(w["gesamt"]), True))
-        st += [KeepTogether([Paragraph("Ermittlung der Gesamtkosten", s["tb"]), Spacer(1, 1.5 * mm),
-                             self._tabelle(rows, [140 * mm, 30 * mm])]), Spacer(1, 6 * mm)]
+        st += [CondPageBreak(50 * mm), Paragraph("Ermittlung der Gesamtkosten", s["tb"]), Spacer(1, 2.5 * mm),
+               self._tabelle(rows, [140 * mm, 30 * mm]), Spacer(1, 10 * mm)]
 
         # 3. Aufteilung
         p = w["preis"]
@@ -501,10 +508,10 @@ class Brief:
                 rows.append([Paragraph("Warmwasser Verbrauchskosten", s["t"]), Paragraph(euro(w["ww_verbr"]), s["tr"]),
                              Paragraph(f"{zahl(w['m_ges'])} m³", s["tr"]),
                              Paragraph(f"{zahl(p['ww_m3'], 4)} €/m³", s["tr"])])
-        st += [KeepTogether([Paragraph("Aufteilung der Kosten", s["tb"]), Spacer(1, 1.5 * mm),
-                             Paragraph(_p(" ".join(txt)), s["k"]), Spacer(1, 1.5 * mm),
+        st += [KeepTogether([Paragraph("Aufteilung der Kosten", s["tb"]), Spacer(1, 2.5 * mm),
+                             Paragraph(_p(" ".join(txt)), s["k"]), Spacer(1, 2.5 * mm),
                              self._tabelle(rows, [62 * mm, 30 * mm, 40 * mm, 38 * mm], summenzeilen=0)]),
-               Spacer(1, 6 * mm)]
+               Spacer(1, 10 * mm)]
 
         # 4. Ablesewerte
         a = w["ablesung"].get(erg.mv.einheit_id, {})
@@ -532,11 +539,11 @@ class Brief:
                                "(§ 9b HeizKostenV).")
             if a.get("heiz_geschaetzt") or a.get("ww_geschaetzt"):
                 hinweis.append("Geschätzte Werte wurden nach § 9a HeizKostenV ermittelt.")
-            teil = [Paragraph("Ihre Ablesewerte", s["tb"]), Spacer(1, 1.5 * mm),
+            teil = [Paragraph("Ihre Ablesewerte", s["tb"]), Spacer(1, 2.5 * mm),
                     self._tabelle(rows, [58 * mm, 26 * mm, 26 * mm, 32 * mm, 28 * mm], summenzeilen=0)]
             if hinweis:
-                teil += [Spacer(1, 1.5 * mm), Paragraph(_p(" ".join(hinweis)), s["k"])]
-            st += [KeepTogether(teil), Spacer(1, 6 * mm)]
+                teil += [Spacer(1, 2.5 * mm), Paragraph(_p(" ".join(hinweis)), s["k"])]
+            st += [KeepTogether(teil), Spacer(1, 10 * mm)]
 
         # Gradtagszahlen (§ 9b)
         from .hk_calc import GRADTAGE
@@ -547,10 +554,10 @@ class Brief:
         if w["messung"] == "wmz" and len([x for x in g.ergebnisse if x.einheit_id == r.einheit_id]) > 1:
             txt += (" Ohne Zwischenablesung wird der Heizverbrauch Ihrer Einheit nach diesen Werten auf die Nutzer "
                     "verteilt.")
-        st += [KeepTogether([Paragraph("Gradtagszahlen nach § 9b HeizKostenV", s["tb"]), Spacer(1, 1.5 * mm),
+        st += [KeepTogether([Paragraph("Gradtagszahlen nach § 9b HeizKostenV", s["tb"]), Spacer(1, 2.5 * mm),
                              Paragraph(_p("Gradtagszahlen in Promille je Monat. Ihre Nutzungsmonate sind dunkel "
                                           "markiert. " + txt), s["k"]),
-                             Spacer(1, 2 * mm), gr.gradtage(GRADTAGE, eigene)]), Spacer(1, 6 * mm)]
+                             Spacer(1, 2 * mm), gr.gradtage(GRADTAGE, eigene)]), Spacer(1, 10 * mm)]
 
         # 5. CO2-Kosten
         if w["co2_relevant"]:
@@ -563,9 +570,9 @@ class Brief:
                     self._zw("davon trägt der Vermieter", euro(r.co2_vermieter), True)]
             from .hk_calc import CO2_STUFEN
             st += [KeepTogether([Paragraph("Aufteilung der CO2-Kosten nach dem CO2-Kostenaufteilungsgesetz", s["tb"]),
-                                 Spacer(1, 1.5 * mm), self._tabelle(rows, [140 * mm, 30 * mm]), Spacer(1, 3 * mm),
+                                 Spacer(1, 2.5 * mm), self._tabelle(rows, [140 * mm, 30 * mm]), Spacer(1, 3 * mm),
                                  gr.co2_stufen(w.get("co2_stufen") or CO2_STUFEN, float(w["co2_kg_m2"]))]),
-                   Spacer(1, 6 * mm)]
+                   Spacer(1, 10 * mm)]
 
         # 6. Informationen nach § 6a HeizKostenV
         traeger = w["traeger"]
@@ -610,9 +617,9 @@ class Brief:
         info.append("Informationen und Beratung zur Energieeinsparung: Verbraucherzentralen "
                     "(www.verbraucherzentrale.de) und Deutsche Energie-Agentur (www.dena.de). Bei Streitigkeiten "
                     "mit Energieversorgern: Schlichtungsstelle Energie e. V. (www.schlichtungsstelle-energie.de).")
-        kopf = [Paragraph("Informationen nach § 6a Heizkostenverordnung", s["tb"]), Spacer(1, 1.5 * mm)]
+        kopf = [Paragraph("Informationen nach § 6a Heizkostenverordnung", s["tb"]), Spacer(1, 2.5 * mm)]
         if grafik is not None:
-            kopf += [Paragraph("Heizverbrauch je m² Fläche und Jahr im Vergleich", s["k"]), Spacer(1, 1.5 * mm),
+            kopf += [Paragraph("Heizverbrauch je m² Fläche und Jahr im Vergleich", s["k"]), Spacer(1, 2.5 * mm),
                      grafik, Spacer(1, 3 * mm)]
         st += [KeepTogether(kopf + [Paragraph(_p(t), s["k"]) for t in info])]
         return st
@@ -684,7 +691,7 @@ class Brief:
                      Paragraph(euro(t_hk), s["tbr"]), Paragraph(euro(t_vz), s["tbr"]),
                      Paragraph(("Nachz. " if t_saldo > 0 else "Guth. " if t_saldo < 0 else "") + euro(abs(t_saldo)),
                                s["tbr"])])
-        st += [Paragraph("Ergebnis je Mieter", s["tb"]), Spacer(1, 1.5 * mm),
+        st += [CondPageBreak(45 * mm), Paragraph("Ergebnis je Mieter", s["tb"]), Spacer(1, 1.5 * mm),
                self._tabelle(rows, [20 * mm, 34 * mm, 13 * mm, 24 * mm, 23 * mm, 24 * mm, 32 * mm]), Spacer(1, 6 * mm)]
         # Eigentümer
         leer_bk = sum(daten["leerstand"].values(), 0)
@@ -699,6 +706,101 @@ class Brief:
         ziel.parent.mkdir(parents=True, exist_ok=True)
         ziel.write_bytes(buf.getvalue())
         return ziel
+
+    # --- Letzte Seite: Erläuterungen und Abkürzungen
+    def _erlaeuterungen(self, hk_programm: bool, mit_hk: bool) -> list:
+        s = self.s
+        tt = ParagraphStyle("et", parent=s["tb"], fontSize=8, leading=11, spaceBefore=5, spaceAfter=1)
+        tx = ParagraphStyle("ex", parent=s["n"], fontSize=7.5, leading=10.5)
+        abschnitte = [
+            ("Abrechnungsgrundlage",
+             "Grundlage sind Ihr Mietvertrag, § 556 BGB und die Betriebskostenverordnung (BetrKV)"
+             + (", für Heizung und Warmwasser die Heizkostenverordnung (HeizKostenV) und das "
+                "CO2-Kostenaufteilungsgesetz (CO2KostAufG)" if hk_programm else "") + "."),
+            ("Betriebskosten und Umlageschlüssel",
+             "Jede Kostenart wird nach einem Schlüssel auf die Einheiten verteilt: nach Wohn- bzw. Nutzfläche, "
+             "Miteigentumsanteilen, Anzahl der Einheiten, Personen, gemessenem Verbrauch oder direkt einer Einheit "
+             "zugeordnet. Ihr Anteil ist Ihre Verteilgröße geteilt durch die Summe aller Verteilgrößen."),
+            ("Monatsweise Abrechnung und Leerstand",
+             "Bei Ein- oder Auszug im Abrechnungszeitraum werden die Kosten nach vollen Monaten aufgeteilt. Kosten "
+             "für Zeiten ohne Vermietung trägt der Vermieter."),
+        ]
+        if hk_programm:
+            abschnitte += [
+                ("Gesamtkosten der Heizanlage",
+                 "Sie bestehen aus den Brennstoff- bzw. Energiekosten und den Heiznebenkosten wie Betriebsstrom, "
+                 "Wartung oder Schornsteinfeger. Bei Öl, Flüssiggas und Pellets zählt der tatsächliche Verbrauch: "
+                 "Anfangsbestand plus Lieferungen minus Endbestand."),
+                ("Heizung und Warmwasser",
+                 "Wird das Warmwasser über die Heizanlage erzeugt, werden die Gesamtkosten zuerst in einen Anteil "
+                 "Heizung und einen Anteil Warmwasser getrennt (§ 9 HeizKostenV), entweder gemessen oder mit der "
+                 "gesetzlichen Formel aus der Warmwassermenge."),
+                ("Grund- und Verbrauchskosten",
+                 "Ein Teil der Kosten wird nach der Fläche verteilt (Grundkosten), der andere nach dem gemessenen "
+                 "Verbrauch (Verbrauchskosten), meist 30 zu 70. Die Grundkosten decken Kosten, die unabhängig vom "
+                 "Verbrauch entstehen. Ohne Zähler wird nach der Fläche verteilt."),
+                ("Nutzerwechsel und Gradtagszahlen",
+                 "Wechselt der Mieter im Jahr, wird der Verbrauch nach einer Zwischenablesung aufgeteilt. Ohne "
+                 "Zwischenablesung gelten die Gradtagszahlen: Wintermonate zählen stärker als Sommermonate, weil "
+                 "dann mehr geheizt wird. Warmwasser und Grundkosten werden nach Monaten geteilt."),
+                ("Schätzung",
+                 "Konnte ein Zähler nicht abgelesen werden, wird der Verbrauch nach § 9a HeizKostenV geschätzt, "
+                 "zum Beispiel aus früheren Zeiträumen. Geschätzte Werte sind gekennzeichnet."),
+                ("CO2-Kosten",
+                 "Auf fossile Brennstoffe fällt ein CO2-Preis an. Je schlechter die Energiebilanz des Gebäudes "
+                 "(kg CO2 je m² und Jahr), desto mehr davon trägt der Vermieter. Sein Anteil ist von Ihren Kosten "
+                 "bereits abgezogen."),
+            ]
+        elif mit_hk:
+            abschnitte.append(("Heiz- und Warmwasserkosten",
+                               "Diese Kosten ermittelt der Messdienstleister nach der Heizkostenverordnung. "
+                               "Seine Abrechnung liegt bei, der Endbetrag ist hier übernommen."))
+        abschnitte += [
+            ("Vorauszahlungen und Ergebnis",
+             "Von Ihren Kosten werden die im Zeitraum geleisteten Vorauszahlungen abgezogen. Ist das Ergebnis "
+             "positiv, ergibt sich eine Nachzahlung, sonst ein Guthaben."),
+            ("Haushaltsnahe Dienstleistungen (§ 35a EStG)",
+             "Arbeitskosten etwa für Hausreinigung, Gartenpflege oder Wartung können Sie bei Ihrer Einkommensteuer "
+             "geltend machen. Ihr Anteil steht in der Einzelaufstellung."),
+            ("Belegeinsicht und Einwendungen",
+             "Die Belege können Sie nach Terminabsprache bei der Hausverwaltung einsehen. Einwendungen sind "
+             "spätestens bis zum Ende des zwölften Monats nach Zugang der Abrechnung mitzuteilen (§ 556 Abs. 3 BGB)."),
+        ]
+        abk = [("BetrKV", "Betriebskostenverordnung"), ("BGB", "Bürgerliches Gesetzbuch"),
+               ("EStG", "Einkommensteuergesetz"), ("BK", "Betriebskosten"), ("VZ", "Vorauszahlungen"),
+               ("MEA", "Miteigentumsanteile"), ("m²", "Quadratmeter Fläche")]
+        if mit_hk:
+            abk += [("HK", "Heiz- und Warmwasserkosten"), ("WW", "Warmwasser")]
+        if hk_programm:
+            abk += [("HeizKostenV", "Heizkostenverordnung"), ("CO2KostAufG", "CO2-Kostenaufteilungsgesetz"),
+                    ("BEHG", "Brennstoffemissionshandelsgesetz"), ("WMZ", "Wärmemengenzähler"),
+                    ("kWh", "Kilowattstunde"), ("m³", "Kubikmeter"), ("Hi", "Heizwert des Brennstoffs"),
+                    ("‰", "Promille (Tausendstel)"), ("CO2", "Kohlendioxid")]
+        spalte_b = 82 * mm
+        teile = []
+        for titel, text in abschnitte:
+            teile.append([Paragraph(_p(titel), tt), Paragraph(_p(text), tx)])
+        rows = [[Paragraph(_p(k), s["tb"]), Paragraph(_p(v), s["t"])] for k, v in abk]
+        tab = Table(rows, colWidths=[24 * mm, 56 * mm])
+        tab.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 1.2), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.2),
+                                 ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINIE)]))
+        teile.append([Paragraph("Abkürzungen", tt), Spacer(1, 1 * mm), tab])
+
+        def hoehe(block):
+            return sum(f.wrap(spalte_b, 1000)[1] + f.getSpaceBefore() + f.getSpaceAfter() for f in block)
+        gesamt = sum(hoehe(b) for b in teile)
+        links, rechts, h = [], [], 0
+        for b in teile:  # Abschnitte der Reihe nach, bis etwa die Hälfte erreicht ist
+            if not rechts and h + hoehe(b) / 2 <= gesamt / 2:
+                links.extend(b)
+                h += hoehe(b)
+            else:
+                rechts.extend(b)
+        spalten = Table([[links, rechts]], colWidths=[spalte_b + 6 * mm, spalte_b])
+        spalten.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                     ("RIGHTPADDING", (0, 0), (0, 0), 6 * mm), ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
+        return [PageBreak(), Paragraph("Erläuterungen zur Abrechnung", s["h"]), Spacer(1, 3 * mm), spalten]
 
 
 def Decimal_null():
