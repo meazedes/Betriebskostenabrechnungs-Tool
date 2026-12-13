@@ -447,7 +447,9 @@ class Brief:
                          Paragraph("− " + euro(r.co2_vermieter), s["tr"])])
         rows.append([Paragraph("Ihre Heiz- und Warmwasserkosten", s["tb"]), "", Paragraph(euro(r.endbetrag), s["tbr"])])
         st += [Paragraph("Ihre Kosten", s["tb"]), Spacer(1, 1.5 * mm),
-               self._tabelle(rows, [58 * mm, 82 * mm, 30 * mm], summenzeilen=1), Spacer(1, 6 * mm)]
+               self._tabelle(rows, [58 * mm, 82 * mm, 30 * mm], summenzeilen=1), Spacer(1, 3 * mm)]
+        from . import pdf_grafik as gr
+        st += [gr.balken([(z.text, float(z.betrag), euro(z.betrag), True) for z in r.zeilen]), Spacer(1, 6 * mm)]
 
         # 2. Gesamtkosten der Liegenschaft
         rows = [[Paragraph("Gesamtkosten der Heizanlage", s["th"]), Paragraph("Betrag", s["thr"])]]
@@ -536,6 +538,20 @@ class Brief:
                 teil += [Spacer(1, 1.5 * mm), Paragraph(_p(" ".join(hinweis)), s["k"])]
             st += [KeepTogether(teil), Spacer(1, 6 * mm)]
 
+        # Gradtagszahlen (§ 9b)
+        from .hk_calc import GRADTAGE
+        eigene = set(r.kalendermonate)
+        anteil = sum(GRADTAGE[m] for m in eigene)
+        txt = (f"Ihr Nutzungszeitraum ({r.monate} von {w['mg']} Monaten) entspricht {zahl(anteil, 0 if abs(anteil - round(anteil)) < 0.05 else 1)} ‰ der "
+               "Gradtagszahlen des Jahres.")
+        if w["messung"] == "wmz" and len([x for x in g.ergebnisse if x.einheit_id == r.einheit_id]) > 1:
+            txt += (" Ohne Zwischenablesung wird der Heizverbrauch Ihrer Einheit nach diesen Werten auf die Nutzer "
+                    "verteilt.")
+        st += [KeepTogether([Paragraph("Gradtagszahlen nach § 9b HeizKostenV", s["tb"]), Spacer(1, 1.5 * mm),
+                             Paragraph(_p("Gradtagszahlen in Promille je Monat. Ihre Nutzungsmonate sind dunkel "
+                                          "markiert. " + txt), s["k"]),
+                             Spacer(1, 2 * mm), gr.gradtage(GRADTAGE, eigene)]), Spacer(1, 6 * mm)]
+
         # 5. CO2-Kosten
         if w["co2_relevant"]:
             rows = [self._zw("CO2-Ausstoß der Heizanlage", f"{zahl(w['co2_kg'], 0)} kg"),
@@ -545,8 +561,11 @@ class Brief:
                     self._zw("CO2-Kosten der Liegenschaft", euro(w["co2_kosten"])),
                     self._zw("Ihr Anteil an den CO2-Kosten", euro(r.co2_anteil)),
                     self._zw("davon trägt der Vermieter", euro(r.co2_vermieter), True)]
+            from .hk_calc import CO2_STUFEN
             st += [KeepTogether([Paragraph("Aufteilung der CO2-Kosten nach dem CO2-Kostenaufteilungsgesetz", s["tb"]),
-                                 Spacer(1, 1.5 * mm), self._tabelle(rows, [140 * mm, 30 * mm])]), Spacer(1, 6 * mm)]
+                                 Spacer(1, 1.5 * mm), self._tabelle(rows, [140 * mm, 30 * mm]), Spacer(1, 3 * mm),
+                                 gr.co2_stufen(w.get("co2_stufen") or CO2_STUFEN, float(w["co2_kg_m2"]))]),
+                   Spacer(1, 6 * mm)]
 
         # 6. Informationen nach § 6a HeizKostenV
         traeger = w["traeger"]
@@ -570,6 +589,15 @@ class Brief:
                         "beheizter Fläche.")
         vj = daten.get("hk_vorjahr") or {}
         alt = (vj.get("mieter") or {}).get(erg.mv.id)
+        grafik = None
+        if w["messung"] == "wmz" and flaeche:
+            zeilen = [("Ihr Verbrauch", float(ihr), f"{zahl(ihr, 1)} kWh/m²", True)]
+            if alt is not None and vj.get("messung") == "wmz" and alt.flaeche:
+                vj_wert = alt.verbrauch_heiz / alt.flaeche * 12 / max(alt.monate, 1)
+                zeilen.append(("Ihr Verbrauch im Vorjahr", float(vj_wert), f"{zahl(vj_wert, 1)} kWh/m²", False))
+            zeilen.append(("Durchschnitt im Gebäude", float(w.get("durchschnitt_kwh_m2") or 0),
+                           f"{zahl(w.get('durchschnitt_kwh_m2'), 1)} kWh/m²", False))
+            grafik = gr.balken(zeilen)
         if alt is not None and w["messung"] == "wmz" and vj.get("messung") == "wmz":
             info.append(f"Vorjahresvergleich ({vj['zeitraum']}): Ihr Verbrauch damals {zahl(alt.verbrauch_heiz, 0)} "
                         f"kWh, jetzt {zahl(r.verbrauch_heiz, 0)} kWh.")
@@ -582,8 +610,11 @@ class Brief:
         info.append("Informationen und Beratung zur Energieeinsparung: Verbraucherzentralen "
                     "(www.verbraucherzentrale.de) und Deutsche Energie-Agentur (www.dena.de). Bei Streitigkeiten "
                     "mit Energieversorgern: Schlichtungsstelle Energie e. V. (www.schlichtungsstelle-energie.de).")
-        st += [KeepTogether([Paragraph("Informationen nach § 6a Heizkostenverordnung", s["tb"]), Spacer(1, 1.5 * mm)]
-                            + [Paragraph(_p(t), s["k"]) for t in info])]
+        kopf = [Paragraph("Informationen nach § 6a Heizkostenverordnung", s["tb"]), Spacer(1, 1.5 * mm)]
+        if grafik is not None:
+            kopf += [Paragraph("Heizverbrauch je m² Fläche und Jahr im Vergleich", s["k"]), Spacer(1, 1.5 * mm),
+                     grafik, Spacer(1, 3 * mm)]
+        st += [KeepTogether(kopf + [Paragraph(_p(t), s["k"]) for t in info])]
         return st
 
     # --- Gesamtaufstellung je Objekt und Abrechnung (für Vermieter/Eigentümer)

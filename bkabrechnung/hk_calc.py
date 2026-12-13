@@ -107,6 +107,7 @@ class HkErgebnis:
     verbrauch_heiz: Decimal = Decimal(0)  # kWh
     verbrauch_ww: Decimal = Decimal(0)    # m³
     flaeche: Decimal = Decimal(0)
+    kalendermonate: list[int] = field(default_factory=list)  # 1..12
 
     @property
     def endbetrag(self) -> Decimal:
@@ -270,7 +271,8 @@ def berechne_hk(beginn: date, ende: date, einheiten: list[dict], mieter: list[di
         wv = verteile(ww_u, "ww", lambda n: Decimal(len(n.monate))) if ww_verbrauch else {}
 
         for n in nutzer:
-            r = HkErgebnis(n.mieter_id, eid, n.name, len(n.monate), flaeche=a_u)
+            r = HkErgebnis(n.mieter_id, eid, n.name, len(n.monate), flaeche=a_u,
+                           kalendermonate=[mo % 12 + 1 for mo in n.monate])
             anteil_zeit = Decimal(len(n.monate)) / mg
             mtxt = f"{len(n.monate)}/{mg} Monate"
             r.zeilen.append(HkZeile("Heizung Grundkosten", f"{zahl(a_u)} m² × {zahl(preis['hz_m2'], 4)} €/m² × {mtxt}",
