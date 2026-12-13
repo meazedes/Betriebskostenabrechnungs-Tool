@@ -39,7 +39,7 @@ class NeuesObjektDialog(QDialog):
         f.addRow("Anzahl Wohnungen", self.anzahl)
         self.scalara = QLineEdit()
         self.scalara.setPlaceholderText("nur bei Objekten in unserer Verwaltung, sonst automatisch")
-        f.addRow("Objektnummer Scalara", self.scalara)
+        f.addRow("Eigene Objektnummer", self.scalara)
         self.art.currentIndexChanged.connect(lambda: self.anzahl.setValue(1) if self.art.currentData() == "EFH" else None)
         self.vermieter = QComboBox()
         self.vermieter.setEditable(True)

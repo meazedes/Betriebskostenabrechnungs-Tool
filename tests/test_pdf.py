@@ -115,8 +115,10 @@ def test_par35a_dokument_und_liegenschaftsnr(tmp_path):
     neu = db.einfuegen("objekte", {"bezeichnung": "Fremdobjekt", "strasse": "A", "plz": "1", "ort": "B"})
     neu2 = db.einfuegen("objekte", {"bezeichnung": "Fremdobjekt 2", "strasse": "A", "plz": "1", "ort": "B"})
     o1 = db.eins("SELECT * FROM objekte WHERE id=?", neu)
-    assert o1["objekt_nr"] == "L-0001" and o1["in_verwaltung"] == "nein"
-    assert db.eins("SELECT objekt_nr FROM objekte WHERE id=?", neu2)["objekt_nr"] == "L-0002"
+    from datetime import date
+    j = date.today().year
+    assert o1["objekt_nr"] == f"{j}-0001" and o1["in_verwaltung"] == "nein"
+    assert db.eins("SELECT objekt_nr FROM objekte WHERE id=?", neu2)["objekt_nr"] == f"{j}-0002"
     assert not db.liegenschaftsnr_frei("1042")
     from bkabrechnung.einstellungen import STANDARD_VERWALTUNG
     brief = Brief(dict(STANDARD_VERWALTUNG))

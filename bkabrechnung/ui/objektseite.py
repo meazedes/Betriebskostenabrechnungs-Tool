@@ -40,7 +40,7 @@ class ObjektSeite(QScrollArea):
         p1, l1 = panel()
         l1.addWidget(label("Objekt", "Abschnitt"))
         f1 = formular()
-        self.in_verwaltung = QCheckBox("Objekt ist bei uns in der Verwaltung (Nummer aus Scalara)")
+        self.in_verwaltung = QCheckBox("Objekt ist bei uns in der Verwaltung (eigene Objektnummer)")
         self.in_verwaltung.toggled.connect(self._verwaltung_geaendert)
         f1.addRow("", self.in_verwaltung)
         self.objekt_nr = QLineEdit()
@@ -206,7 +206,7 @@ class ObjektSeite(QScrollArea):
         strasse, hausnr, ort = self.strasse.text().strip(), self.hausnr.text().strip(), self.ort.text().strip()
         nr = self.objekt_nr.text().strip()
         if self.in_verwaltung.isChecked() and not nr:
-            return fehler(self, "Bitte die Objektnummer aus Scalara eintragen.")
+            return fehler(self, "Bitte die eigene Objektnummer eintragen.")
         if not self.in_verwaltung.isChecked() and not nr:
             nr = self._auto_nr = self.db.naechste_liegenschaftsnr()
         if not self.db.liegenschaftsnr_frei(nr, self.objekt_id):
@@ -228,7 +228,7 @@ class ObjektSeite(QScrollArea):
     def _nr_feld_anpassen(self):
         manuell = self.in_verwaltung.isChecked()
         self.objekt_nr.setReadOnly(not manuell)
-        self.objekt_nr.setPlaceholderText("Objektnummer aus Scalara" if manuell else "wird automatisch vergeben")
+        self.objekt_nr.setPlaceholderText("eigene Objektnummer" if manuell else "wird automatisch vergeben")
         self.objekt_nr.setToolTip("" if manuell else "Fortlaufende Nummer für Objekte außerhalb der Verwaltung")
 
     def _verwaltung_geaendert(self, an):

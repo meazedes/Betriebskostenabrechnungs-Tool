@@ -119,13 +119,14 @@ class DB:
 
     # --- Liegenschaftsnummern
     def naechste_liegenschaftsnr(self) -> str:
-        """Fortlaufende Nummer für Objekte, die nicht in der Verwaltungssoftware (Scalara) geführt werden."""
-        praefix = self.einstellung("liegenschaft_praefix", "L-")
-        stellen = int(self.einstellung("liegenschaft_stellen", "4") or 4)
+        """Nummer für Objekte ohne eigene (interne) Nummer: Anlagejahr und vierstellige fortlaufende Nummer,
+        z. B. 2026-0001. Der Zähler läuft über alle Jahre weiter und beginnt bei 0001."""
+        from datetime import date
+        jahr = date.today().year
         n = int(self.einstellung("liegenschaft_zaehler", "0") or 0)
         while True:
             n += 1
-            nr = f"{praefix}{n:0{stellen}d}"
+            nr = f"{jahr}-{n:04d}"
             if not self.eins("SELECT id FROM objekte WHERE objekt_nr=?", nr):
                 break
         self.con.execute("INSERT OR REPLACE INTO einstellungen VALUES (?,?)", ("liegenschaft_zaehler", str(n)))
