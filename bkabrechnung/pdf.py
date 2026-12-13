@@ -173,10 +173,10 @@ class Brief:
         try:
             img = ImageReader(pfad)
             iw, ih = img.getSize()
-            max_b, max_h = 38 * mm, 16 * mm
+            max_b, max_h = 26 * mm, 11 * mm
             f = min(max_b / iw, max_h / ih)
             b, h = iw * f, ih * f
-            c.drawImage(img, A4[0] - 20 * mm - b, 22 * mm - h, width=b, height=h, mask="auto")
+            c.drawImage(img, A4[0] - 20 * mm - b, 21 * mm - h, width=b, height=h, mask="auto")
         except Exception:
             pass
 
