@@ -57,6 +57,77 @@ def berechnete_vz(m: dict, beginn: date, ende: date) -> tuple[Decimal, Decimal]:
             calc.vorauszahlungen(beginn, ende, ein, aus, staffel(m, "vz_hk")))
 
 
+# ---------------------------------------------------------------- Heizkosten im Programm
+HK_UEBERNEHMEN = ("energietraeger", "hi", "brennwert", "verbrauchsanteil", "messung", "ww_aktiv", "ww_methode",
+                  "ww_temp", "nebenkosten")
+
+
+def _hk_basis(db, abr):
+    einheiten = db.einheiten(abr["objekt_id"])
+    mieter = [{"id": m["id"], "einheit_id": m["einheit_id"], "name": m["name"],
+               "einzug": parse_datum(m["einzug"]), "auszug": parse_datum(m["auszug"])}
+              for m in db.mieter_von_objekt(abr["objekt_id"])]
+    return einheiten, mieter
+
+
+def vorige_hk_abrechnung(db, abr) -> dict | None:
+    """Die letzte frühere Abrechnung desselben Objekts mit im Programm erstellter Heizkostenabrechnung."""
+    for a in db.abrechnungen(abr["objekt_id"]):
+        if a["ende"] < abr["beginn"] and (a.get("hk_modus") == "programm") and db.hk_eingaben(a["id"]):
+            return a
+    return None
+
+
+def hk_berechnen_fuer(db, abr, eingaben=None):
+    from . import hk_calc
+    e = eingaben if eingaben is not None else db.hk_eingaben(abr["id"])
+    if not e:
+        return None
+    einheiten, mieter = _hk_basis(db, abr)
+    return hk_calc.berechne_hk(parse_datum(abr["beginn"]), parse_datum(abr["ende"]), einheiten, mieter, e)
+
+
+def hk_eingaben(db, abr) -> dict:
+    """Gespeicherte Eingaben oder ein Vorschlag aus der Vorjahresabrechnung (Anfangsbestand, Zählerstände alt)."""
+    e = db.hk_eingaben(abr["id"])
+    if e:
+        return e
+    e = {"energietraeger": "Erdgas", "verbrauchsanteil": 70, "messung": "wmz", "ww_aktiv": False,
+         "ww_methode": "formel", "ww_temp": 60, "posten": [], "nebenkosten": {}, "ablesung": {}, "zwischen": {}}
+    vor = vorige_hk_abrechnung(db, abr)
+    if vor:
+        alt = db.hk_eingaben(vor["id"])
+        e.update({k: alt[k] for k in HK_UEBERNEHMEN if k in alt})
+        e["nebenkosten"] = {k: None for k in (alt.get("nebenkosten") or {})}
+        e["ablesung"] = {k: {"heiz_alt": a.get("heiz_neu"), "ww_alt": a.get("ww_neu")}
+                         for k, a in (alt.get("ablesung") or {}).items()}
+        try:
+            g = hk_berechnen_fuer(db, vor, alt)
+            if g.werte.get("bestand"):
+                e["anfang_menge"] = str(g.werte["ende_menge"])
+                e["anfang_betrag"] = str(g.werte["wert_ende"])
+        except Exception:
+            pass
+    return e
+
+
+def hk_vorjahr(db, abr) -> dict:
+    """Verbrauch je Mieter und Einheit aus der Vorjahresabrechnung (für § 6a HeizKostenV)."""
+    vor = vorige_hk_abrechnung(db, abr)
+    if not vor:
+        return {}
+    try:
+        g = hk_berechnen_fuer(db, vor)
+    except Exception:
+        return {}
+    if not g:
+        return {}
+    return {"zeitraum": f"{fmt_datum(parse_datum(vor['beginn']))} bis {fmt_datum(parse_datum(vor['ende']))}",
+            "messung": g.werte["messung"],
+            "mieter": {r.mieter_id: r for r in g.ergebnisse if r.mieter_id is not None},
+            "durchschnitt_kwh_m2": g.werte.get("durchschnitt_kwh_m2")}
+
+
 def lade_abrechnung(db, abrechnung_id: int):
     abr = db.eins("SELECT * FROM abrechnungen WHERE id=?", abrechnung_id)
     beginn, ende = parse_datum(abr["beginn"]), parse_datum(abr["ende"])
@@ -65,10 +136,21 @@ def lade_abrechnung(db, abrechnung_id: int):
                  for e in einheiten_db]
     mvs, mieter_db = [], {}
     ohne_hk = (abr.get("hk_modus") or "extern") == "keine"
+    hk = None
+    hk_fehler = None
+    if abr.get("hk_modus") == "programm":
+        try:
+            hk = hk_berechnen_fuer(db, abr)
+        except ValueError as ex:
+            hk_fehler = str(ex)
+    hk_mieter = {r.mieter_id: r for r in hk.ergebnisse if r.mieter_id is not None} if hk else {}
     for m in db.mieter_von_objekt(abr["objekt_id"]):
         am = db.abr_mieter(abrechnung_id, m["id"])
         if ohne_hk:
             am = {**am, "heizkosten": None, "hk_pdf": None}
+        elif abr.get("hk_modus") == "programm":
+            r = hk_mieter.get(m["id"])
+            am = {**am, "heizkosten": float(r.endbetrag) if r else 0.0, "hk_pdf": None}
         vbk, vhk = berechnete_vz(m, beginn, ende)
         mvs.append(calc.Mietverhaeltnis(
             m["id"], m["einheit_id"], m["name"], parse_datum(m["einzug"]), parse_datum(m["auszug"]),
@@ -82,7 +164,15 @@ def lade_abrechnung(db, abrechnung_id: int):
                                   Decimal(str(k["haushaltsnah"] or 0)), k["kostenart"] or "")
               for k in db.kosten(abrechnung_id)]
     erg, leer, hinweise = calc.berechne(beginn, ende, einheiten, mvs, kosten)
+    if abr.get("hk_modus") == "programm":
+        if hk_fehler:
+            hinweise.append(f"Heizkosten: {hk_fehler}")
+        elif not hk:
+            hinweise.append("Die Heizkostenabrechnung ist noch nicht erfasst (Reiter Heizkosten).")
+        else:
+            hinweise += [f"Heizkosten: {h}" for h in hk.hinweise]
     return {"abr": abr, "beginn": beginn, "ende": ende, "objekt": db.eins("SELECT * FROM objekte WHERE id=?", abr["objekt_id"]),
             "vermieter": db.vermieter_von_objekt(abr["objekt_id"]),
             "einheiten": {e["id"]: e for e in einheiten_db}, "mieter": mieter_db, "ergebnisse": erg,
-            "leerstand": leer, "hinweise": hinweise, "kosten": kosten}
+            "leerstand": leer, "hinweise": hinweise, "kosten": kosten, "hk": hk,
+            "hk_mieter": hk_mieter, "hk_vorjahr": hk_vorjahr(db, abr) if hk else {}}

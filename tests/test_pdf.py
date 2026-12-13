@@ -73,3 +73,36 @@ def test_nutzerwechsel_gleiche_nummer():
               {"id": 3, "nutzer_nr": "001", "name": "Anna Schmidt"}]
     texte = ["Gesamtübersicht 001 002", "Nutzer 002 Jens Becker", "Nutzer 002 Lea Wagner", "Seite 2", "Nutzer 001 Schmidt Anna"]
     assert heizpdf.vorschlag(texte, mieter) == [None, 1, 2, 2, 3]
+
+
+def test_heizkosten_im_programm(tmp_path):
+    db, a, (m1, m2, m3) = beispiel(tmp_path)
+    oid = db.eins("SELECT objekt_id FROM abrechnungen WHERE id=?", a)["objekt_id"]
+    e = {x["nr"]: x["id"] for x in db.einheiten(oid)}
+    db.aendern("abrechnungen", a, {"hk_modus": "programm"})
+    abl = {str(eid): {"heiz_alt": 1000, "heiz_neu": 1000 + 2000 * (i + 1), "ww_alt": 10, "ww_neu": 30 + 5 * i}
+           for i, eid in enumerate(e.values())}
+    db.setze_hk_eingaben(a, {"energietraeger": "Heizöl", "anfang_menge": 2000, "anfang_betrag": 1800,
+                             "posten": [{"datum": "2025-10-01", "menge": 3000, "betrag": 3150}], "ende_menge": 1500,
+                             "nebenkosten": {"Betriebsstrom": 250, "Wartung und Einstellung": 320},
+                             "verbrauchsanteil": 70, "messung": "wmz", "ww_aktiv": True, "ww_methode": "formel",
+                             "ww_temp": 60, "ablesung": abl, "co2_kosten": 560, "steuern": 410})
+    daten = service.lade_abrechnung(db, a)
+    assert daten["hk"] is not None
+    summe = sum(r.kosten for r in daten["hk"].ergebnisse)
+    assert abs(summe - daten["hk"].werte["gesamt"]) < 0.05
+    for erg in daten["ergebnisse"]:
+        assert erg.summe_hk == daten["hk_mieter"][erg.mv.id].endbetrag
+    from bkabrechnung.einstellungen import STANDARD_VERWALTUNG
+    brief = Brief(dict(STANDARD_VERWALTUNG))
+    erg = daten["ergebnisse"][0]
+    ziel = brief.erzeuge(daten, erg, tmp_path / "hk.pdf", None, "BK-2025-0009")
+    text = "".join(p.extract_text() for p in PdfReader(ziel).pages)
+    assert "Heiz- und Warmwasserkostenabrechnung" in text and "6a" in text
+    assert "Vorjahr" in text and "Kürzung" not in text
+    g = brief.gesamtaufstellung(daten, tmp_path / "gesamt.pdf")
+    assert "Summe Eigentümer" in "".join(p.extract_text() for p in PdfReader(g).pages)
+    import os
+    if os.environ.get("BEISPIEL_HK"):
+        Path(os.environ["BEISPIEL_HK"]).write_bytes(ziel.read_bytes())
+        Path(os.environ["BEISPIEL_HK"].replace(".pdf", "_Gesamt.pdf")).write_bytes(g.read_bytes())

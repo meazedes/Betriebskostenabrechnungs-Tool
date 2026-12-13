@@ -59,5 +59,5 @@ def dienstleister_normal(text: str) -> str:
 HK_MODI = [
     ("extern", "Abrechnung des Messdienstleisters beifügen"),
     ("keine", "Keine Heizkostenabrechnung (z. B. Etagenheizung)"),
-    ("programm", "Im Programm erstellen (folgt in einer späteren Version)"),
+    ("programm", "Heizkostenabrechnung im Programm erstellen"),
 ]

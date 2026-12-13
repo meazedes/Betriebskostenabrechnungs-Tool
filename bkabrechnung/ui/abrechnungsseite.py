@@ -55,8 +55,6 @@ def hk_modus_combo() -> QComboBox:
     cb = QComboBox()
     for k, t in HK_MODI:
         cb.addItem(t, k)
-        if k == "programm":
-            cb.model().item(cb.count() - 1).setEnabled(False)
     return cb
 
 
@@ -374,6 +372,24 @@ class HeizkostenTeil(QWidget):
             self.lade()
 
 
+class HeizkostenReiter(QStackedWidget):
+    """Je nach Auswahl: Abrechnung des Messdienstleisters beifügen oder im Programm erstellen."""
+
+    def __init__(self, seite):
+        super().__init__()
+        from .heizkosten_eingabe import HkEingabe
+        self.seite = seite
+        self.extern = HeizkostenTeil(seite)
+        self.programm = HkEingabe(seite)
+        self.addWidget(self.extern)
+        self.addWidget(self.programm)
+
+    def lade(self):
+        teil = self.programm if self.seite.hk_modus.currentData() == "programm" else self.extern
+        self.setCurrentWidget(teil)
+        teil.lade()
+
+
 # ---------------------------------------------------------------- Vorauszahlungen
 class VorauszahlungTeil(QWidget):
     def __init__(self, seite):
@@ -437,6 +453,7 @@ class ErgebnisTeil(QWidget):
         self.leer = label("", "Hinweis")
         lay.addWidget(self.leer)
         lay.addWidget(zeile(knopf("Vorschau ausgewählter Mieter", None, self._vorschau),
+                            knopf("Gesamtaufstellung für den Eigentümer", None, self._gesamt),
                             knopf("Alle PDFs erstellen …", "Primaer", self._alle)))
         self.daten = None
 
@@ -448,7 +465,9 @@ class ErgebnisTeil(QWidget):
         if not d["kosten"]:
             hinweise.append("Es sind noch keine Kostenpositionen erfasst.")
         hk = self.seite.hk_aktiv()
-        ohne_hk = [e.mv.name for e in d["ergebnisse"] if hk and not d["mieter"][e.mv.id].get("hk_pdf")]
+        programm = self.seite.hk_modus.currentData() == "programm"
+        ohne_hk = [e.mv.name for e in d["ergebnisse"]
+                   if hk and not programm and not d["mieter"][e.mv.id].get("hk_pdf")]
         if ohne_hk:
             hinweise.append("Ohne Heizkostenabrechnung als Anlage: " + ", ".join(ohne_hk))
         if not d.get("vermieter", {}).get("iban"):
@@ -468,15 +487,26 @@ class ErgebnisTeil(QWidget):
             self.t.setItem(r, 5, _item(betrag_text(e.summe_vz) + " €", True))
             art = "Nachzahlung" if e.saldo > 0 else "Guthaben" if e.saldo < 0 else ""
             self.t.setItem(r, 6, _item(f"{art} {betrag_text(abs(e.saldo))} €".strip(), True))
-            self.t.setItem(r, 7, _item("ja" if d["mieter"][e.mv.id].get("hk_pdf") else "fehlt" if hk else "–"))
+            anlage = ("im Programm" if programm else "ja" if d["mieter"][e.mv.id].get("hk_pdf")
+                      else "fehlt" if hk else "–")
+            self.t.setItem(r, 7, _item(anlage))
             self.t.setItem(r, 8, _item(self.db.abr_mieter(self.seite.aid, e.mv.id).get("dok_nr") or "wird vergeben"))
         leer = {k: v for k, v in d["leerstand"].items() if v}
+        texte = []
         if leer:
             teile = [f"{d['einheiten'][k]['bezeichnung'] or d['einheiten'][k]['nr']} {betrag_text(v)} €"
                      for k, v in leer.items()]
-            self.leer.setText("Leerstand, trägt der Vermieter: " + " · ".join(teile))
-        else:
-            self.leer.setText("Kein Leerstand im Abrechnungszeitraum.")
+            texte.append("Leerstand Betriebskosten, trägt der Vermieter: " + " · ".join(teile))
+        if d.get("hk"):
+            hk_leer = [r for r in d["hk"].ergebnisse if r.mieter_id is None and r.kosten]
+            if hk_leer:
+                texte.append("Leerstand Heizkosten, trägt der Vermieter: " + " · ".join(
+                    f"{d['einheiten'][r.einheit_id]['bezeichnung'] or d['einheiten'][r.einheit_id]['nr']} "
+                    f"{betrag_text(r.kosten)} €" for r in hk_leer))
+            co2 = sum(r.co2_vermieter for r in d["hk"].ergebnisse)
+            if co2:
+                texte.append(f"CO2-Kostenanteil des Vermieters: {betrag_text(co2)} €")
+        self.leer.setText("\n".join(texte) if texte else "Kein Leerstand im Abrechnungszeitraum.")
 
     def _brief(self):
         return Brief(einstellungen.lade(self.db))
@@ -503,6 +533,20 @@ class ErgebnisTeil(QWidget):
             return fehler(self, "Die Vorschau ist noch geöffnet. Bitte das PDF schließen und erneut versuchen.")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(ziel)))
 
+    def _gesamt_name(self):
+        d = self.daten
+        return dateiname(f"Gesamtaufstellung_{d['ende'].year}_{d['objekt']['bezeichnung']}") + ".pdf"
+
+    def _gesamt(self):
+        if not self.daten:
+            return
+        ziel = Path(tempfile.gettempdir()) / "Betriebskostenabrechnung_Vorschau" / self._gesamt_name()
+        try:
+            self._brief().gesamtaufstellung(self.daten, ziel)
+        except PermissionError:
+            return fehler(self, "Die Gesamtaufstellung ist noch geöffnet. Bitte das PDF schließen und erneut versuchen.")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(ziel)))
+
     def _alle(self):
         if not self.daten or not self.daten["ergebnisse"]:
             return
@@ -518,9 +562,13 @@ class ErgebnisTeil(QWidget):
                 brief.erzeuge(d, e, unter / self._name(e), d["mieter"][e.mv.id].get("hk_pdf"), self._nr(e))
             except Exception as ex:  # einzelne Fehler sammeln, Rest trotzdem erzeugen
                 fehlerliste.append(f"{e.mv.name}: {ex}")
+        try:
+            brief.gesamtaufstellung(d, unter / self._gesamt_name())
+        except Exception as ex:
+            fehlerliste.append(f"Gesamtaufstellung: {ex}")
         if fehlerliste:
             fehler(self, "Einige PDFs konnten nicht erstellt werden:\n" + "\n".join(fehlerliste))
-        self.seite.app.meldung(f"{len(d['ergebnisse']) - len(fehlerliste)} PDFs erstellt.")
+        self.seite.app.meldung(f"{len(d['ergebnisse']) - len([f for f in fehlerliste if not f.startswith('Gesamt')])} PDFs und die Gesamtaufstellung erstellt.")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(unter)))
 
 
@@ -548,7 +596,7 @@ class AbrechnungSeite(QWidget):
         leiste = QHBoxLayout()
         leiste.setSpacing(0)
         self.stapel = QStackedWidget()
-        self.teile = [KostenTeil(self), HeizkostenTeil(self), VorauszahlungTeil(self), ErgebnisTeil(self)]
+        self.teile = [KostenTeil(self), HeizkostenReiter(self), VorauszahlungTeil(self), ErgebnisTeil(self)]
         for i, (t, teil) in enumerate(zip(["1  Kosten", "2  Heizkosten", "3  Vorauszahlungen",
                                            "4  Ergebnis und Versand"], self.teile)):
             b = knopf(t, "Reiter")

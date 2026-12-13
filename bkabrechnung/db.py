@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS abr_mieter (
   abrechnung_id INTEGER REFERENCES abrechnungen(id) ON DELETE CASCADE,
   mieter_id INTEGER REFERENCES mieter(id) ON DELETE CASCADE,
   vz_bk REAL, vz_hk REAL, heizkosten REAL, hk_pdf TEXT, PRIMARY KEY (abrechnung_id, mieter_id));
+CREATE TABLE IF NOT EXISTS hk_daten (
+  abrechnung_id INTEGER PRIMARY KEY REFERENCES abrechnungen(id) ON DELETE CASCADE, daten TEXT);
 """
 
 
@@ -144,6 +146,16 @@ class DB:
             self.aendern("kosten", kid, daten)
             return kid
         return self.einfuegen("kosten", daten)
+
+    def hk_eingaben(self, abrechnung_id) -> dict | None:
+        """Eingaben der im Programm erstellten Heizkostenabrechnung (JSON) oder None."""
+        r = self.eins("SELECT daten FROM hk_daten WHERE abrechnung_id=?", abrechnung_id)
+        return json.loads(r["daten"]) if r and r["daten"] else None
+
+    def setze_hk_eingaben(self, abrechnung_id, daten: dict):
+        self.con.execute("INSERT OR REPLACE INTO hk_daten VALUES (?,?)",
+                         (abrechnung_id, json.dumps(daten, ensure_ascii=False, default=str)))
+        self.con.commit()
 
     def abr_mieter(self, abrechnung_id, mieter_id):
         r = self.eins("SELECT * FROM abr_mieter WHERE abrechnung_id=? AND mieter_id=?", abrechnung_id, mieter_id)

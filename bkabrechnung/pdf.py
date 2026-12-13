@@ -252,6 +252,11 @@ class Brief:
         frist = heute + timedelta(days=int(vw.get("zahlungsfrist") or 30))
         tx = {k: (vw.get(k) or v) for k, v in STANDARD_TEXTE.items()}
         self.mit_hk = (daten["abr"].get("hk_modus") or "extern") != "keine"
+        hk_programm = daten["abr"].get("hk_modus") == "programm" and daten.get("hk") is not None
+        if hk_programm and not vw.get("text_einleitung"):
+            tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebs- und Heizkosten für den Zeitraum "
+                                     "{zeitraum} für Ihre Mieteinheit {einheit}, {objekt}. Die Einzelaufstellung der "
+                                     "Betriebskosten und die Heiz- und Warmwasserkostenabrechnung liegen bei.")
         if not self.mit_hk and not vw.get("text_einleitung"):
             tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebskosten für den Zeitraum {zeitraum} "
                                      "für Ihre Mieteinheit {einheit}, {objekt}. Die Einzelaufstellung liegt bei.")
@@ -313,13 +318,17 @@ class Brief:
                Paragraph("Die Kosten werden nach dem angegebenen Umlageschlüssel auf die Einheiten verteilt. "
                          "Bei einem Mieterwechsel erfolgt die Aufteilung monatsweise. Kosten für Zeiten ohne "
                          "Vermietung trägt der Vermieter."
-                         + (" Die Heiz- und Warmwasserkosten ermittelt der Messdienstleister nach der "
+                         + (" Die Heiz- und Warmwasserkosten sind nach der Heizkostenverordnung ermittelt, "
+                            "siehe Heiz- und Warmwasserkostenabrechnung." if hk_programm else
+                            " Die Heiz- und Warmwasserkosten ermittelt der Messdienstleister nach der "
                             "Heizkostenverordnung. Seine Abrechnung liegt bei." if self.mit_hk else ""), s["k"])]
+        if hk_programm:
+            st += self._hk_teil(daten, erg)
         doc.build(st)
 
         writer = PdfWriter()
         writer.append(PdfReader(io.BytesIO(buf.getvalue())))
-        if hk_pdf and Path(hk_pdf).exists():
+        if hk_pdf and Path(hk_pdf).exists() and not hk_programm:
             writer.append(PdfReader(hk_pdf))
         if dok_nr:
             stempeln(writer, dok_nr)
@@ -402,3 +411,277 @@ class Brief:
                 Spacer(1, 2 * mm), self._tabelle(rows, [120 * mm, 50 * mm]), Spacer(1, 1.5 * mm),
                 Paragraph("Angegeben sind die auf Sie entfallenden Arbeits- und Fahrtkosten inklusive Umsatzsteuer. "
                           "Material- und Warenkosten sind nicht enthalten.", s["k"])]
+
+    # --- Heiz- und Warmwasserkostenabrechnung (im Programm erstellt)
+    def _zw(self, links, rechts, fett=False):
+        s = self.s
+        return [Paragraph(links, s["tb" if fett else "t"]), Paragraph(rechts, s["tbr" if fett else "tr"])]
+
+    def _hk_teil(self, daten, erg) -> list:
+        from .hk_calc import ENERGIETRAEGER
+        s = self.s
+        g = daten["hk"]
+        w = g.werte
+        r = daten["hk_mieter"].get(erg.mv.id)
+        einheit = daten["einheiten"][erg.mv.einheit_id]
+        einheit_name = einheit["bezeichnung"] or einheit["nr"]
+        eh = w["einheit"]
+        st = [PageBreak(), Paragraph(f"Heiz- und Warmwasserkostenabrechnung {daten['ende'].year}", s["h"]),
+              Paragraph(_p(f"nach der Heizkostenverordnung · {einheit_name} · Zeitraum "
+                           f"{fmt_datum(daten['beginn'])} bis {fmt_datum(daten['ende'])}"), s["k"]),
+              Spacer(1, 4 * mm)]
+        if r is None:
+            st.append(Paragraph("Auf Ihre Einheit entfallen keine Heiz- und Warmwasserkosten.", s["n"]))
+            return st
+
+        # 1. Ihre Kosten
+        rows = [[Paragraph(x, s["th"] if i < 2 else s["thr"]) for i, x in
+                 enumerate(["Kostenanteil", "Berechnung", "Betrag"])]]
+        for z in r.zeilen:
+            rows.append([Paragraph(_p(z.text), s["t"]), Paragraph(_p(z.basis), s["t"]),
+                         Paragraph(euro(z.betrag), s["tr"])])
+        rows.append([Paragraph("Summe Heiz- und Warmwasserkosten", s["tb"]), "", Paragraph(euro(r.kosten), s["tbr"])])
+        if r.co2_vermieter:
+            rows.append([Paragraph("abzüglich Anteil des Vermieters an den CO2-Kosten", s["t"]),
+                         Paragraph(f"{w['co2_vermieter_proz']} % von {euro(r.co2_anteil)}", s["t"]),
+                         Paragraph("− " + euro(r.co2_vermieter), s["tr"])])
+        rows.append([Paragraph("Ihre Heiz- und Warmwasserkosten", s["tb"]), "", Paragraph(euro(r.endbetrag), s["tbr"])])
+        st += [Paragraph("Ihre Kosten", s["tb"]), Spacer(1, 1.5 * mm),
+               self._tabelle(rows, [58 * mm, 82 * mm, 30 * mm], summenzeilen=1), Spacer(1, 6 * mm)]
+
+        # 2. Gesamtkosten der Liegenschaft
+        rows = [[Paragraph("Gesamtkosten der Heizanlage", s["th"]), Paragraph("Betrag", s["thr"])]]
+        if w.get("bestand"):
+            rows.append(self._zw(f"Anfangsbestand {zahl(w['anfang_menge'])} {eh}", euro(w["anfang_betrag"])))
+            for p in w["posten"]:
+                rows.append(self._zw(_p(f"Lieferung {fmt_datum(_datum(p.get('datum')))}: "
+                                        f"{zahl(p.get('menge'))} {eh}"), euro(p.get("betrag"))))
+            rows.append(self._zw(f"abzüglich Endbestand {zahl(w['ende_menge'])} {eh}", "− " + euro(w["wert_ende"])))
+            rows.append(self._zw(f"Brennstoffkosten (Verbrauch {zahl(w['menge'])} {eh})", euro(w["kosten_brennstoff"]),
+                                 True))
+        else:
+            for p in w["posten"]:
+                txt = p.get("text") or "Rechnung"
+                rows.append(self._zw(_p(f"{txt} {fmt_datum(_datum(p.get('datum')))}: {zahl(p.get('menge'), 0)} {eh}"),
+                                     euro(p.get("betrag"))))
+            rows.append(self._zw(f"Energiekosten (Verbrauch {zahl(w['menge'], 0)} {eh})", euro(w["kosten_brennstoff"]),
+                                 True))
+        for k, v in w["nebenkosten"].items():
+            rows.append(self._zw(_p(k), euro(v)))
+        rows.append(self._zw("Gesamtkosten Heizung und Warmwasser", euro(w["gesamt"]), True))
+        st += [KeepTogether([Paragraph("Ermittlung der Gesamtkosten", s["tb"]), Spacer(1, 1.5 * mm),
+                             self._tabelle(rows, [140 * mm, 30 * mm])]), Spacer(1, 6 * mm)]
+
+        # 3. Aufteilung
+        p = w["preis"]
+        v = int(w["v_anteil"] * 100)
+        txt = []
+        if w["anteil_ww"]:
+            txt.append(f"Anteil Warmwasser an den Gesamtkosten: {zahl(w['anteil_ww'] * 100, 1)} % "
+                       f"({w.get('ww_methode_text', '')}).")
+        if w["messung"] == "wmz":
+            txt.append(f"Verteilung: {v} % nach erfasstem Verbrauch, {100 - v} % nach Fläche.")
+        else:
+            txt.append("Es wird kein Verbrauch je Einheit erfasst. Die Heizkosten werden nach der beheizten "
+                       "Fläche verteilt.")
+        rows = [[Paragraph(x, s["th"] if i == 0 else s["thr"]) for i, x in
+                 enumerate(["Kostengruppe", "Kosten", "Verteilgröße gesamt", "Preis je Einheit"])]]
+        rows.append([Paragraph("Heizung Grundkosten (Fläche)", s["t"]), Paragraph(euro(w["hz_grund"]), s["tr"]),
+                     Paragraph(f"{zahl(w['a_ges'])} m²", s["tr"]), Paragraph(f"{zahl(p['hz_m2'], 4)} €/m²", s["tr"])])
+        if w["messung"] == "wmz":
+            rows.append([Paragraph("Heizung Verbrauchskosten", s["t"]), Paragraph(euro(w["hz_verbr"]), s["tr"]),
+                         Paragraph(f"{zahl(w['c_ges'], 0)} kWh", s["tr"]),
+                         Paragraph(f"{zahl(p['hz_kwh'], 4)} €/kWh", s["tr"])])
+        if w["anteil_ww"]:
+            rows.append([Paragraph("Warmwasser Grundkosten (Fläche)", s["t"]), Paragraph(euro(w["ww_grund"]), s["tr"]),
+                         Paragraph(f"{zahl(w['a_ges'])} m²", s["tr"]), Paragraph(f"{zahl(p['ww_m2'], 4)} €/m²", s["tr"])])
+            if w["ww_verbrauch"]:
+                rows.append([Paragraph("Warmwasser Verbrauchskosten", s["t"]), Paragraph(euro(w["ww_verbr"]), s["tr"]),
+                             Paragraph(f"{zahl(w['m_ges'])} m³", s["tr"]),
+                             Paragraph(f"{zahl(p['ww_m3'], 4)} €/m³", s["tr"])])
+        st += [KeepTogether([Paragraph("Aufteilung der Kosten", s["tb"]), Spacer(1, 1.5 * mm),
+                             Paragraph(_p(" ".join(txt)), s["k"]), Spacer(1, 1.5 * mm),
+                             self._tabelle(rows, [62 * mm, 30 * mm, 40 * mm, 38 * mm], summenzeilen=0)]),
+               Spacer(1, 6 * mm)]
+
+        # 4. Ablesewerte
+        a = w["ablesung"].get(erg.mv.einheit_id, {})
+        rows = [[Paragraph(x, s["th"] if i == 0 else s["thr"]) for i, x in
+                 enumerate(["Zähler", "Stand alt", "Stand neu", "Verbrauch Einheit", "Ihr Anteil"])]]
+        if w["messung"] == "wmz":
+            g_ = " (geschätzt)" if a.get("heiz_geschaetzt") else ""
+            rows.append([Paragraph("Wärmemengenzähler Heizung" + g_, s["t"]),
+                         Paragraph(zahl(_dz(a.get("heiz_alt")), 0), s["tr"]),
+                         Paragraph(zahl(_dz(a.get("heiz_neu")), 0), s["tr"]),
+                         Paragraph(f"{zahl(w['heiz_nutzer'].get(erg.mv.einheit_id, 0), 0)} kWh", s["tr"]),
+                         Paragraph(f"{zahl(r.verbrauch_heiz, 0)} kWh", s["tr"])])
+        if w["ww_verbrauch"]:
+            g_ = " (geschätzt)" if a.get("ww_geschaetzt") else ""
+            rows.append([Paragraph("Warmwasserzähler" + g_, s["t"]),
+                         Paragraph(zahl(_dz(a.get("ww_alt")), 2), s["tr"]),
+                         Paragraph(zahl(_dz(a.get("ww_neu")), 2), s["tr"]),
+                         Paragraph(f"{zahl(w['ww_nutzer'].get(erg.mv.einheit_id, 0))} m³", s["tr"]),
+                         Paragraph(f"{zahl(r.verbrauch_ww)} m³", s["tr"])])
+        if len(rows) > 1:
+            hinweis = []
+            if r.monate < w["mg"] or any(x.einheit_id == r.einheit_id and x is not r for x in g.ergebnisse):
+                hinweis.append("Wegen eines Nutzerwechsels wurde der Verbrauch der Einheit aufgeteilt: "
+                               "nach Zwischenablesung, sonst Heizung nach Gradtagszahlen und Warmwasser nach Monaten "
+                               "(§ 9b HeizKostenV).")
+            if a.get("heiz_geschaetzt") or a.get("ww_geschaetzt"):
+                hinweis.append("Geschätzte Werte wurden nach § 9a HeizKostenV ermittelt.")
+            teil = [Paragraph("Ihre Ablesewerte", s["tb"]), Spacer(1, 1.5 * mm),
+                    self._tabelle(rows, [58 * mm, 26 * mm, 26 * mm, 32 * mm, 28 * mm], summenzeilen=0)]
+            if hinweis:
+                teil += [Spacer(1, 1.5 * mm), Paragraph(_p(" ".join(hinweis)), s["k"])]
+            st += [KeepTogether(teil), Spacer(1, 6 * mm)]
+
+        # 5. CO2-Kosten
+        if w["co2_relevant"]:
+            rows = [self._zw("CO2-Ausstoß der Heizanlage", f"{zahl(w['co2_kg'], 0)} kg"),
+                    self._zw("Wohnfläche des Gebäudes", f"{zahl(w['co2_wohnflaeche'])} m²"),
+                    self._zw("CO2-Ausstoß je m² Wohnfläche und Jahr", f"{zahl(w['co2_kg_m2'], 1)} kg"),
+                    self._zw("Anteil Vermieter nach Stufenmodell", f"{w['co2_vermieter_proz']} %"),
+                    self._zw("CO2-Kosten der Liegenschaft", euro(w["co2_kosten"])),
+                    self._zw("Ihr Anteil an den CO2-Kosten", euro(r.co2_anteil)),
+                    self._zw("davon trägt der Vermieter", euro(r.co2_vermieter), True)]
+            st += [KeepTogether([Paragraph("Aufteilung der CO2-Kosten nach dem CO2-Kostenaufteilungsgesetz", s["tb"]),
+                                 Spacer(1, 1.5 * mm), self._tabelle(rows, [140 * mm, 30 * mm])]), Spacer(1, 6 * mm)]
+
+        # 6. Informationen nach § 6a HeizKostenV
+        traeger = w["traeger"]
+        info = [f"Energieträger: {traeger}. Eingesetzte Energie: {zahl(w['energie_kwh'], 0)} kWh"
+                + (" (Brennwert)" if traeger == "Erdgas" else "") + "."]
+        if ENERGIETRAEGER[traeger]["co2"]:
+            info.append(f"Treibhausgasemissionen: {zahl(w['co2_kg'], 0)} kg CO2"
+                        f" (Emissionsfaktor {zahl(ENERGIETRAEGER[traeger]['co2'], 3)} kg/kWh).")
+        else:
+            info.append("Bei diesem Energieträger fallen keine CO2-Kosten nach dem Brennstoffemissionshandelsgesetz an.")
+        if w.get("steuern") is not None:
+            info.append(f"In den Energiekosten enthaltene Steuern, Abgaben und Zölle: {euro(w['steuern'])}.")
+        flaeche = r.flaeche or Decimal_null()
+        if w["messung"] == "wmz" and flaeche:
+            ihr = r.verbrauch_heiz / flaeche * 12 / max(r.monate, 1)
+            info.append(f"Ihr Heizverbrauch: {zahl(r.verbrauch_heiz, 0)} kWh, das sind {zahl(ihr, 1)} kWh je m² "
+                        f"und Jahr. Durchschnitt aller Nutzer im Gebäude: {zahl(w.get('durchschnitt_kwh_m2'), 1)} "
+                        "kWh je m².")
+        else:
+            info.append(f"Wärmeverbrauch des Gebäudes für Heizung: {zahl(w.get('durchschnitt_kwh_m2'), 1)} kWh je m² "
+                        "beheizter Fläche.")
+        vj = daten.get("hk_vorjahr") or {}
+        alt = (vj.get("mieter") or {}).get(erg.mv.id)
+        if alt is not None and w["messung"] == "wmz" and vj.get("messung") == "wmz":
+            info.append(f"Vorjahresvergleich ({vj['zeitraum']}): Ihr Verbrauch damals {zahl(alt.verbrauch_heiz, 0)} "
+                        f"kWh, jetzt {zahl(r.verbrauch_heiz, 0)} kWh.")
+        elif alt is not None:
+            info.append(f"Vorjahresvergleich ({vj['zeitraum']}): Ihre Heiz- und Warmwasserkosten damals "
+                        f"{euro(alt.endbetrag)}, jetzt {euro(r.endbetrag)}.")
+        else:
+            info.append("Ein Vergleich mit dem Vorjahr ist nicht möglich, weil für Sie keine Vorjahresabrechnung "
+                        "vorliegt. Er erscheint ab der nächsten Abrechnung.")
+        info.append("Informationen und Beratung zur Energieeinsparung: Verbraucherzentralen "
+                    "(www.verbraucherzentrale.de) und Deutsche Energie-Agentur (www.dena.de). Bei Streitigkeiten "
+                    "mit Energieversorgern: Schlichtungsstelle Energie e. V. (www.schlichtungsstelle-energie.de).")
+        st += [KeepTogether([Paragraph("Informationen nach § 6a Heizkostenverordnung", s["tb"]), Spacer(1, 1.5 * mm)]
+                            + [Paragraph(_p(t), s["k"]) for t in info])]
+        return st
+
+    # --- Gesamtaufstellung je Objekt und Abrechnung (für Vermieter/Eigentümer)
+    def gesamtaufstellung(self, daten: dict, ziel: Path) -> Path:
+        s = self.s
+        objekt, vermieter = daten["objekt"], daten.get("vermieter") or {}
+        jahr = daten["ende"].year
+        zeitraum = f"{fmt_datum(daten['beginn'])} bis {fmt_datum(daten['ende'])}"
+        objekt_text = f"{objekt['strasse']} {objekt['hausnr']}, {objekt['plz']} {objekt['ort']}"
+        buf = io.BytesIO()
+        doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=20 * mm,
+                              bottomMargin=30 * mm, title=f"Gesamtaufstellung {jahr} – {objekt.get('bezeichnung') or ''}",
+                              author=self.vw.get("firma", ""))
+        unten, breite = 30 * mm, A4[0] - 40 * mm
+        fr = Frame(20 * mm, unten, breite, A4[1] - unten - 35 * mm, leftPadding=0, rightPadding=0)
+        doc.addPageTemplates([PageTemplate("folge", [fr], onPage=lambda c, d: self._fuss(c, d, vermieter))])
+        st = [Paragraph(f"Gesamtaufstellung Betriebs- und Heizkosten {jahr}", s["b"]),
+              Paragraph(_p(f"{objekt_text} · Zeitraum {zeitraum} · Vermieter {vermieter.get('name', '')}"), s["k"]),
+              Spacer(1, 6 * mm)]
+        # Betriebskosten
+        rows = [[Paragraph("Betriebskosten", s["th"]), Paragraph("Umlageschlüssel", s["th"]),
+                 Paragraph("Betrag", s["thr"])]]
+        summe_bk = 0
+        for k in daten["kosten"]:
+            rows.append([Paragraph(_p(k.bezeichnung), s["t"]),
+                         Paragraph(_p(SCHLUESSEL.get(k.schluessel, ("", ""))[0]), s["t"]),
+                         Paragraph(euro(k.betrag), s["tr"])])
+            summe_bk += k.betrag
+        rows.append([Paragraph("Summe Betriebskosten", s["tb"]), "", Paragraph(euro(summe_bk), s["tbr"])])
+        st += [self._tabelle(rows, [85 * mm, 55 * mm, 30 * mm]), Spacer(1, 6 * mm)]
+        # Heizkosten
+        modus = daten["abr"].get("hk_modus") or "extern"
+        hk, hk_leer, co2_verm = daten.get("hk"), 0, 0
+        if modus != "keine":
+            rows = [[Paragraph("Heiz- und Warmwasserkosten", s["th"]), Paragraph("Betrag", s["thr"])]]
+            if hk:
+                w = hk.werte
+                rows.append(self._zw(f"Energiekosten {w['traeger']}", euro(w["kosten_brennstoff"])))
+                for k, v in w["nebenkosten"].items():
+                    rows.append(self._zw(_p(k), euro(v)))
+                rows.append(self._zw("Gesamtkosten Heizung und Warmwasser", euro(w["gesamt"]), True))
+                if w["co2_relevant"]:
+                    rows.append(self._zw(f"darin CO2-Kosten {euro(w['co2_kosten'])}, Vermieteranteil "
+                                         f"{w['co2_vermieter_proz']} %", ""))
+                hk_leer = sum((r.kosten for r in hk.ergebnisse if r.mieter_id is None), 0)
+                co2_verm = sum((r.co2_vermieter for r in hk.ergebnisse), 0)
+            else:
+                rows.append(self._zw("Summe laut Abrechnung des Messdienstleisters",
+                                     euro(sum((e.summe_hk for e in daten["ergebnisse"]), 0)), True))
+            st += [KeepTogether(self._tabelle(rows, [140 * mm, 30 * mm])), Spacer(1, 6 * mm)]
+        # Je Nutzer
+        kopf = ["Einheit", "Mieter", "Monate", "Betriebskosten", "Heizkosten", "Vorauszahl.", "Ergebnis"]
+        rows = [[Paragraph(x, s["th"] if i < 2 else s["thr"]) for i, x in enumerate(kopf)]]
+        t_bk = t_hk = t_vz = t_saldo = 0
+        for e in daten["ergebnisse"]:
+            ei = daten["einheiten"][e.mv.einheit_id]
+            art = "Nachz." if e.saldo > 0 else "Guth." if e.saldo < 0 else ""
+            rows.append([Paragraph(_p(ei["bezeichnung"] or ei["nr"]), s["t"]), Paragraph(_p(e.mv.name), s["t"]),
+                         Paragraph(f"{e.monate}/{e.monate_gesamt}", s["tr"]), Paragraph(euro(e.summe_bk), s["tr"]),
+                         Paragraph(euro(e.summe_hk), s["tr"]), Paragraph(euro(e.summe_vz), s["tr"]),
+                         Paragraph(f"{art} {euro(abs(e.saldo))}".strip(), s["tr"])])
+            t_bk += e.summe_bk
+            t_hk += e.summe_hk
+            t_vz += e.summe_vz
+            t_saldo += e.saldo
+        rows.append([Paragraph("Summe Mieter", s["tb"]), "", "", Paragraph(euro(t_bk), s["tbr"]),
+                     Paragraph(euro(t_hk), s["tbr"]), Paragraph(euro(t_vz), s["tbr"]),
+                     Paragraph(("Nachz. " if t_saldo > 0 else "Guth. " if t_saldo < 0 else "") + euro(abs(t_saldo)),
+                               s["tbr"])])
+        st += [Paragraph("Ergebnis je Mieter", s["tb"]), Spacer(1, 1.5 * mm),
+               self._tabelle(rows, [20 * mm, 34 * mm, 13 * mm, 24 * mm, 23 * mm, 24 * mm, 32 * mm]), Spacer(1, 6 * mm)]
+        # Eigentümer
+        leer_bk = sum(daten["leerstand"].values(), 0)
+        rows = [[Paragraph("Vom Eigentümer zu tragen", s["th"]), Paragraph("Betrag", s["thr"])],
+                self._zw("Betriebskosten für Leerstand", euro(leer_bk))]
+        if modus != "keine" and hk:
+            rows.append(self._zw("Heizkosten für Leerstand", euro(hk_leer)))
+            rows.append(self._zw("Anteil an den CO2-Kosten (CO2KostAufG)", euro(co2_verm)))
+        rows.append(self._zw("Summe Eigentümer", euro(leer_bk + hk_leer + co2_verm), True))
+        st += [KeepTogether(self._tabelle(rows, [140 * mm, 30 * mm]))]
+        doc.build(st)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_bytes(buf.getvalue())
+        return ziel
+
+
+def Decimal_null():
+    from decimal import Decimal
+    return Decimal(0)
+
+
+def _dz(x):
+    try:
+        return float(str(x).replace(",", ".")) if x not in (None, "") else 0
+    except ValueError:
+        return 0
+
+
+def _datum(x):
+    from .service import parse_datum
+    return parse_datum(x)
