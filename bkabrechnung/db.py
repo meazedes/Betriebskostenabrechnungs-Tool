@@ -65,6 +65,8 @@ class DB:
         """Ältere Datenbanken still auf den aktuellen Stand bringen."""
         if self._spalte_fehlt("abrechnungen", "hk_modus"):
             self.con.execute("ALTER TABLE abrechnungen ADD COLUMN hk_modus TEXT DEFAULT 'extern'")
+        if self._spalte_fehlt("abr_mieter", "dok_nr"):
+            self.con.execute("ALTER TABLE abr_mieter ADD COLUMN dok_nr TEXT")
 
     # --- allgemein
     def alle(self, sql, *args):
@@ -146,11 +148,25 @@ class DB:
     def abr_mieter(self, abrechnung_id, mieter_id):
         r = self.eins("SELECT * FROM abr_mieter WHERE abrechnung_id=? AND mieter_id=?", abrechnung_id, mieter_id)
         return r or {"abrechnung_id": abrechnung_id, "mieter_id": mieter_id,
-                     "vz_bk": None, "vz_hk": None, "heizkosten": None, "hk_pdf": None}
+                     "vz_bk": None, "vz_hk": None, "heizkosten": None, "hk_pdf": None, "dok_nr": None}
 
     def setze_abr_mieter(self, abrechnung_id, mieter_id, **werte):
         cur = self.abr_mieter(abrechnung_id, mieter_id)
         cur.update(werte)
-        self.con.execute("INSERT OR REPLACE INTO abr_mieter VALUES (?,?,?,?,?,?)",
-                         (abrechnung_id, mieter_id, cur["vz_bk"], cur["vz_hk"], cur["heizkosten"], cur["hk_pdf"]))
+        self.con.execute("INSERT OR REPLACE INTO abr_mieter (abrechnung_id, mieter_id, vz_bk, vz_hk, heizkosten, "
+                         "hk_pdf, dok_nr) VALUES (?,?,?,?,?,?,?)",
+                         (abrechnung_id, mieter_id, cur["vz_bk"], cur["vz_hk"], cur["heizkosten"], cur["hk_pdf"],
+                          cur.get("dok_nr")))
         self.con.commit()
+
+    def dokumentnummer(self, abrechnung_id, mieter_id, jahr: int) -> str:
+        """Eindeutige, fortlaufende Nummer je Abrechnungsdokument (BK-JJJJ-NNNN). Bleibt beim Neuerstellen gleich."""
+        vorhanden = self.abr_mieter(abrechnung_id, mieter_id).get("dok_nr")
+        if vorhanden:
+            return vorhanden
+        schluessel = f"dok_zaehler_{jahr}"
+        n = int(self.einstellung(schluessel, "0") or 0) + 1
+        nr = f"BK-{jahr}-{n:04d}"
+        self.setze_einstellung(schluessel, str(n))
+        self.setze_abr_mieter(abrechnung_id, mieter_id, dok_nr=nr)
+        return nr

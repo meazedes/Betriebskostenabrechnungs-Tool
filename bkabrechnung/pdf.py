@@ -74,6 +74,23 @@ def anrede(m: dict) -> str:
     return "Sehr geehrte Damen und Herren,"
 
 
+def stempeln(writer: PdfWriter, dok_nr: str):
+    """Setzt auf jede Seite links mittig senkrecht die Dokumentnummer mit Seitenzähler (…-01, …-02)."""
+    from reportlab.pdfgen import canvas as rl_canvas
+    for i, seite in enumerate(writer.pages, start=1):
+        box = seite.mediabox
+        b, h = float(box.width), float(box.height)
+        puffer = io.BytesIO()
+        c = rl_canvas.Canvas(puffer, pagesize=(b, h))
+        c.setFont("Poppins", 6.5)
+        c.setFillColor(GRAU)
+        c.translate(float(box.left) + 9 * mm, float(box.bottom) + h / 2)
+        c.rotate(90)
+        c.drawCentredString(0, 0, f"{dok_nr}-{i:02d}")
+        c.save()
+        seite.merge_page(PdfReader(io.BytesIO(puffer.getvalue())).pages[0])
+
+
 def _p(t: str) -> str:
     return escape(t or "")
 
@@ -131,18 +148,37 @@ class Brief:
             ["Bankverbindung Vermieter", vermieter.get("kontoinhaber") or vermieter.get("name", ""),
              f"IBAN {vermieter['iban']}" if vermieter.get("iban") else "",
              " · ".join(x for x in (vermieter.get("bic"), vermieter.get("bank")) if x)],
-            ["", *(vw.get("fusszeile") or "").splitlines()[:3]],
         ]
-        breite = (w - 40 * mm) / 4
-        for i, zeilen in enumerate(spalten):
+        spalten[1] += [z for z in (vw.get("fusszeile") or "").splitlines()[:2] if z not in spalten[1]]
+        breiten = [38 * mm, 42 * mm, 50 * mm]
+        x = 20 * mm
+        for zeilen, breite in zip(spalten, breiten):
             y = 20 * mm
             for j, z in enumerate(zeilen):
                 if z:
                     c.setFont("Poppins-Medium" if j == 0 else "Poppins", 6.5)
-                    c.drawString(20 * mm + i * breite, y, z)
+                    c.drawString(x, y, z)
                 y -= 3 * mm
-        c.drawRightString(w - 20 * mm, 9 * mm, f"Seite {doc.page}")
+            x += breite
+        self._banner(c)
         c.restoreState()
+
+    def _banner(self, c):
+        """Banner (z. B. „Mitglied bei Haus & Grund“) unten rechts unter der Linie."""
+        if self.vw.get("banner_an", "ja") != "ja":
+            return
+        pfad = self.vw.get("banner_pfad") or str(ressource.pfad("banner_haus_und_grund.png"))
+        if not Path(pfad).exists():
+            return
+        try:
+            img = ImageReader(pfad)
+            iw, ih = img.getSize()
+            max_b, max_h = 38 * mm, 16 * mm
+            f = min(max_b / iw, max_h / ih)
+            b, h = iw * f, ih * f
+            c.drawImage(img, A4[0] - 20 * mm - b, 22 * mm - h, width=b, height=h, mask="auto")
+        except Exception:
+            pass
 
     def _erste_seite(self, c, doc, ctx):
         self._fuss(c, doc, ctx["vermieter"])
@@ -152,18 +188,23 @@ class Brief:
         # Absenderzeile im Anschriftfeld
         x, y = 20 * mm, h - 50 * mm
         c.setFont("Poppins", 6.5)
-        c.setFillColor(GRAU)
+        c.setFillColor(colors.black)
         teile = [vm.get("name"), f"c/o {vw['firma']}" if vw.get("firma") else "", vw.get("strasse"),
                  f"{vw.get('plz', '')} {vw.get('ort', '')}".strip()]
         absender = " · ".join(t for t in teile if t)
-        groesse = 6.5
-        while pdfmetrics.stringWidth(absender, "Poppins", groesse) > 92 * mm and groesse > 5.2:
-            groesse -= 0.1
-        c.setFont("Poppins", groesse)
-        c.drawString(x, y, absender)
+        if pdfmetrics.stringWidth(absender, "Poppins", 6.5) <= 100 * mm:
+            c.drawString(x, y, absender)
+        else:  # zu lang für eine Zeile: Vermieter oben, Rücksendeadresse darunter
+            c.drawString(x, y + 2.8 * mm, vm.get("name") or "")
+            rest = " · ".join(t for t in teile[1:] if t)
+            groesse = 6.5
+            while pdfmetrics.stringWidth(rest, "Poppins", groesse) > 100 * mm and groesse > 5.5:
+                groesse -= 0.1
+            c.setFont("Poppins", groesse)
+            c.drawString(x, y, rest)
         c.setStrokeColor(LINIE)
         c.setLineWidth(0.5)
-        c.line(x, y - 1.5 * mm, x + 92 * mm, y - 1.5 * mm)
+        c.line(x, y - 1.5 * mm, x + 100 * mm, y - 1.5 * mm)
         c.setFillColor(TIEFBLAU)
         c.setFont("Poppins", 10)
         zeilen = [m.get("name") or "", m.get("name2") or ""]
@@ -183,6 +224,7 @@ class Brief:
             ("Ihre Hausverwaltung", [vw.get("firma", ""), vw.get("ansprechpartner", ""),
                                     f"Tel. {vw['telefon']}" if vw.get("telefon") else "", vw.get("email", "")]),
             ("Datum", [fmt_datum(ctx["heute"])]),
+            ("Dokument-Nr.", [ctx.get("dok_nr") or ""]),
         ]
         for titel, werte in bloecke:
             c.setFont("Poppins-Medium", 6.5)
@@ -199,7 +241,7 @@ class Brief:
         c.restoreState()
 
     # --- Inhalt
-    def erzeuge(self, daten: dict, erg, ziel: Path, hk_pdf: str | None = None) -> Path:
+    def erzeuge(self, daten: dict, erg, ziel: Path, hk_pdf: str | None = None, dok_nr: str = "") -> Path:
         vw, s = self.vw, self.s
         m = daten["mieter"][erg.mv.id]
         einheit = daten["einheiten"][erg.mv.einheit_id]
@@ -220,7 +262,7 @@ class Brief:
         platzhalter = dict(zeitraum=zeitraum, einheit=einheit_name, objekt=objekt_text, betrag=euro(abs(erg.saldo)),
                            frist=fmt_datum(frist), konto=konto or "siehe Fußzeile",
                            verwendung=f"BK {daten['ende'].year} {objekt.get('bezeichnung') or ''} {einheit_name}".strip())
-        ctx = dict(m=m, objekt=objekt, vermieter=vermieter, heute=heute)
+        ctx = dict(m=m, objekt=objekt, vermieter=vermieter, heute=heute, dok_nr=dok_nr)
 
         buf = io.BytesIO()
         titel = f"Betriebskostenabrechnung {daten['ende'].year} – {m['name']}"
@@ -279,7 +321,9 @@ class Brief:
         writer.append(PdfReader(io.BytesIO(buf.getvalue())))
         if hk_pdf and Path(hk_pdf).exists():
             writer.append(PdfReader(hk_pdf))
-        writer.add_metadata({"/Title": titel, "/Author": vw.get("firma", "")})
+        if dok_nr:
+            stempeln(writer, dok_nr)
+        writer.add_metadata({"/Title": f"{titel} ({dok_nr})" if dok_nr else titel, "/Author": vw.get("firma", "")})
         ziel.parent.mkdir(parents=True, exist_ok=True)
         with open(ziel, "wb") as f:
             writer.write(f)

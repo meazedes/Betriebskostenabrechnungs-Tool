@@ -432,7 +432,7 @@ class ErgebnisTeil(QWidget):
         self.hinweise = label("", "Warnung")
         lay.addWidget(self.hinweise)
         self.t = _tabelle(["Einheit", "Mieter", "Monate", "Betriebskosten", "Heizkosten", "Vorauszahlungen",
-                           "Ergebnis", "Anlage"], 1)
+                           "Ergebnis", "Anlage", "Dokument-Nr."], 1)
         lay.addWidget(self.t, 1)
         self.leer = label("", "Hinweis")
         lay.addWidget(self.leer)
@@ -469,6 +469,7 @@ class ErgebnisTeil(QWidget):
             art = "Nachzahlung" if e.saldo > 0 else "Guthaben" if e.saldo < 0 else ""
             self.t.setItem(r, 6, _item(f"{art} {betrag_text(abs(e.saldo))} €".strip(), True))
             self.t.setItem(r, 7, _item("ja" if d["mieter"][e.mv.id].get("hk_pdf") else "fehlt" if hk else "–"))
+            self.t.setItem(r, 8, _item(self.db.abr_mieter(self.seite.aid, e.mv.id).get("dok_nr") or "wird vergeben"))
         leer = {k: v for k, v in d["leerstand"].items() if v}
         if leer:
             teile = [f"{d['einheiten'][k]['bezeichnung'] or d['einheiten'][k]['nr']} {betrag_text(v)} €"
@@ -483,8 +484,11 @@ class ErgebnisTeil(QWidget):
     def _name(self, e):
         d = self.daten
         einheit = d["einheiten"][e.mv.einheit_id]
-        return dateiname(f"BK{d['ende'].year}_{d['objekt']['bezeichnung']}_{einheit['bezeichnung'] or einheit['nr']}"
+        return dateiname(f"{self._nr(e)}_{d['objekt']['bezeichnung']}_{einheit['bezeichnung'] or einheit['nr']}"
                          f"_{e.mv.name}") + ".pdf"
+
+    def _nr(self, e) -> str:
+        return self.db.dokumentnummer(self.seite.aid, e.mv.id, self.daten["ende"].year)
 
     def _vorschau(self):
         r = self.t.currentRow()
@@ -494,7 +498,7 @@ class ErgebnisTeil(QWidget):
         e = next(x for x in self.daten["ergebnisse"] if x.mv.id == mid)
         ziel = Path(tempfile.gettempdir()) / "Betriebskostenabrechnung_Vorschau" / self._name(e)
         try:
-            self._brief().erzeuge(self.daten, e, ziel, self.daten["mieter"][mid].get("hk_pdf"))
+            self._brief().erzeuge(self.daten, e, ziel, self.daten["mieter"][mid].get("hk_pdf"), self._nr(e))
         except PermissionError:
             return fehler(self, "Die Vorschau ist noch geöffnet. Bitte das PDF schließen und erneut versuchen.")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(ziel)))
@@ -511,7 +515,7 @@ class ErgebnisTeil(QWidget):
         fehlerliste = []
         for e in d["ergebnisse"]:
             try:
-                brief.erzeuge(d, e, unter / self._name(e), d["mieter"][e.mv.id].get("hk_pdf"))
+                brief.erzeuge(d, e, unter / self._name(e), d["mieter"][e.mv.id].get("hk_pdf"), self._nr(e))
             except Exception as ex:  # einzelne Fehler sammeln, Rest trotzdem erzeugen
                 fehlerliste.append(f"{e.mv.name}: {ex}")
         if fehlerliste:

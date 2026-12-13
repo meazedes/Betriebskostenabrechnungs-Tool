@@ -35,10 +35,16 @@ class EinstellungsDialog(QDialog):
         self.felder["logo_pfad"] = QLineEdit(werte.get("logo_pfad", ""))
         self.felder["logo_pfad"].setPlaceholderText("leer = Stockhausen-Logo")
         f.addRow("Logo", zeile(self.felder["logo_pfad"], knopf("Wählen …", None, self._logo), stretch=False))
+        self.banner_an = QCheckBox("Banner unten rechts anzeigen (Standard: Mitglied bei Haus & Grund)")
+        self.banner_an.setChecked(werte.get("banner_an", "ja") == "ja")
+        f.addRow("Banner", self.banner_an)
+        self.felder["banner_pfad"] = QLineEdit(werte.get("banner_pfad", ""))
+        self.felder["banner_pfad"].setPlaceholderText("leer = Haus & Grund")
+        f.addRow("", zeile(self.felder["banner_pfad"], knopf("Wählen …", None, self._banner), stretch=False))
         self.fuss = QPlainTextEdit(werte.get("fusszeile", ""))
         self.fuss.setMaximumHeight(70)
-        self.fuss.setPlaceholderText("bis zu 3 Zeilen, z. B. Registergericht, USt-IdNr.")
-        f.addRow("Fußzeile rechts", self.fuss)
+        self.fuss.setPlaceholderText("bis zu 2 Zeilen, z. B. Website, USt-IdNr.")
+        f.addRow("Fußzeile Verwaltung", self.fuss)
         self.frist = QSpinBox()
         self.frist.setRange(1, 90)
         self.frist.setValue(int(werte.get("zahlungsfrist") or 30))
@@ -88,6 +94,11 @@ class EinstellungsDialog(QDialog):
         updater.token_speichern(self.db, self.token.text())
         self.parent().updates.pruefen(still=False)
 
+    def _banner(self):
+        pfad, _ = QFileDialog.getOpenFileName(self, "Banner wählen", "", "Bilder (*.png *.jpg *.jpeg)")
+        if pfad:
+            self.felder["banner_pfad"].setText(pfad)
+
     def _logo(self):
         pfad, _ = QFileDialog.getOpenFileName(self, "Logo wählen", "", "Bilder (*.png *.jpg *.jpeg)")
         if pfad:
@@ -96,6 +107,7 @@ class EinstellungsDialog(QDialog):
     def _speichern(self):
         werte = {k: w.text().strip() for k, w in self.felder.items()}
         werte["fusszeile"] = self.fuss.toPlainText().strip()
+        werte["banner_an"] = "ja" if self.banner_an.isChecked() else "nein"
         werte["zahlungsfrist"] = str(self.frist.value())
         werte["par35a"] = "ja" if self.p35a.isChecked() else "nein"
         werte["adresse_online"] = "ja" if self.online.isChecked() else "nein"

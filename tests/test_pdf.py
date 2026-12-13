@@ -56,8 +56,13 @@ def test_pdf_und_aufteilung(tmp_path):
     from bkabrechnung.einstellungen import STANDARD_VERWALTUNG
     brief = Brief(dict(STANDARD_VERWALTUNG, ansprechpartner="Alexander Stockhausen"))
     for erg in daten["ergebnisse"]:
-        ziel = brief.erzeuge(daten, erg, tmp_path / "out" / f"{erg.mv.id}.pdf", str(dateien.get(erg.mv.id)))
-        assert len(PdfReader(ziel).pages) >= 3
+        nr = db.dokumentnummer(a, erg.mv.id, 2025)
+        ziel = brief.erzeuge(daten, erg, tmp_path / "out" / f"{erg.mv.id}.pdf", str(dateien.get(erg.mv.id)), nr)
+        seiten = PdfReader(ziel).pages
+        assert len(seiten) >= 3
+        assert f"{nr}-01" in seiten[0].extract_text() and f"{nr}-{len(seiten):02d}" in seiten[-1].extract_text()
+    assert db.dokumentnummer(a, m1, 2025) == "BK-2025-0001"
+    assert db.dokumentnummer(a, m3, 2025) == "BK-2025-0003"
     import os
     if os.environ.get("BEISPIEL_PDF"):
         Path(os.environ["BEISPIEL_PDF"]).write_bytes((tmp_path / "out" / f"{m1}.pdf").read_bytes())

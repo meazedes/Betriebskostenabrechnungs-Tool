@@ -14,6 +14,8 @@ STANDARD_VERWALTUNG = {
     "zahlungsfrist": "30",
     "par35a": "ja",
     "adresse_online": "ja",
+    "banner_an": "ja",
+    "banner_pfad": "",
 }
 FELDER = list(STANDARD_VERWALTUNG) + ["text_einleitung", "text_nachzahlung", "text_guthaben",
                                       "text_schluss", "text_gruss"]
