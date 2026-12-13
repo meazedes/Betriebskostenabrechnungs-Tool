@@ -40,9 +40,11 @@ class ObjektSeite(QScrollArea):
         p1, l1 = panel()
         l1.addWidget(label("Objekt", "Abschnitt"))
         f1 = formular()
+        self.in_verwaltung = QCheckBox("Objekt ist bei uns in der Verwaltung (Nummer aus Scalara)")
+        self.in_verwaltung.toggled.connect(self._verwaltung_geaendert)
+        f1.addRow("", self.in_verwaltung)
         self.objekt_nr = QLineEdit()
-        self.objekt_nr.setPlaceholderText("optional, aus der Verwaltungssoftware")
-        f1.addRow("Objekt-Nr.", self.objekt_nr)
+        f1.addRow("Liegenschafts-Nr.", self.objekt_nr)
 
         self.strasse, self.hausnr = QLineEdit(), QLineEdit()
         self.strasse.setPlaceholderText("Straße")
@@ -80,7 +82,7 @@ class ObjektSeite(QScrollArea):
         f2.addRow("Messdienstleister", self.dienstleister)
         self.liegenschaft = QLineEdit()
         self.liegenschaft.setPlaceholderText("Liegenschaftsnummer beim Messdienstleister")
-        f2.addRow("Liegenschafts-Nr.", self.liegenschaft)
+        f2.addRow("Nr. beim Messdienst", self.liegenschaft)
         self._f2 = f2
         self.dienstleister.currentTextChanged.connect(self._dienstleister_geaendert)
         l1.addLayout(f2)
@@ -142,6 +144,11 @@ class ObjektSeite(QScrollArea):
         self.objekt_id = objekt_id
         o = self.db.eins("SELECT * FROM objekte WHERE id=?", objekt_id) or {}
         self.objekt_nr.setText(o.get("objekt_nr") or "")
+        self._auto_nr = o.get("objekt_nr") if o.get("in_verwaltung") != "ja" else None
+        self.in_verwaltung.blockSignals(True)
+        self.in_verwaltung.setChecked(o.get("in_verwaltung") == "ja")
+        self.in_verwaltung.blockSignals(False)
+        self._nr_feld_anpassen()
         for w, k in ((self.strasse, "strasse"), (self.hausnr, "hausnr"), (self.plz, "plz"), (self.ort, "ort"),
                      (self.baujahr, "baujahr"), (self.liegenschaft, "liegenschaft_nr")):
             w.setText(o.get(k) or "")
@@ -197,7 +204,15 @@ class ObjektSeite(QScrollArea):
         else:
             self._vid = self.db.einfuegen("vermieter", v)
         strasse, hausnr, ort = self.strasse.text().strip(), self.hausnr.text().strip(), self.ort.text().strip()
-        o = dict(objekt_nr=self.objekt_nr.text().strip(), strasse=strasse, hausnr=hausnr,
+        nr = self.objekt_nr.text().strip()
+        if self.in_verwaltung.isChecked() and not nr:
+            return fehler(self, "Bitte die Objektnummer aus Scalara eintragen.")
+        if not self.in_verwaltung.isChecked() and not nr:
+            nr = self._auto_nr = self.db.naechste_liegenschaftsnr()
+        if not self.db.liegenschaftsnr_frei(nr, self.objekt_id):
+            return fehler(self, f"Die Liegenschafts-Nr. {nr} ist schon an ein anderes Objekt vergeben.")
+        o = dict(objekt_nr=nr, in_verwaltung="ja" if self.in_verwaltung.isChecked() else "nein",
+                 strasse=strasse, hausnr=hausnr,
                  plz=self.plz.text().strip(), ort=ort, objektart=self.objektart.currentData(),
                  baujahr=self.baujahr.text().strip(), heizungsart=self.heizungsart.currentText(),
                  ww_zentral="ja" if self.ww.isChecked() else "nein",
@@ -209,6 +224,20 @@ class ObjektSeite(QScrollArea):
         self.db.aendern("objekte", self.objekt_id, o)
         self.app.objekte_neu_laden(self.objekt_id)
         self.app.meldung("Gespeichert.")
+
+    def _nr_feld_anpassen(self):
+        manuell = self.in_verwaltung.isChecked()
+        self.objekt_nr.setReadOnly(not manuell)
+        self.objekt_nr.setPlaceholderText("Objektnummer aus Scalara" if manuell else "wird automatisch vergeben")
+        self.objekt_nr.setToolTip("" if manuell else "Fortlaufende Nummer für Objekte außerhalb der Verwaltung")
+
+    def _verwaltung_geaendert(self, an):
+        if an:
+            self.objekt_nr.clear()
+            self.objekt_nr.setFocus()
+        else:
+            self.objekt_nr.setText(self._auto_nr or "")
+        self._nr_feld_anpassen()
 
     def _loeschen(self):
         if self.objekt_id and frage(self, "Objekt mit allen Einheiten, Mietern und Abrechnungen löschen?"):

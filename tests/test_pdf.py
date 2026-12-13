@@ -106,3 +106,22 @@ def test_heizkosten_im_programm(tmp_path):
     if os.environ.get("BEISPIEL_HK"):
         Path(os.environ["BEISPIEL_HK"]).write_bytes(ziel.read_bytes())
         Path(os.environ["BEISPIEL_HK"].replace(".pdf", "_Gesamt.pdf")).write_bytes(g.read_bytes())
+
+
+def test_par35a_dokument_und_liegenschaftsnr(tmp_path):
+    db, a, (m1, m2, m3) = beispiel(tmp_path)
+    daten = service.lade_abrechnung(db, a)
+    assert daten["objekt"]["objekt_nr"] == "1042" and daten["objekt"]["in_verwaltung"] == "ja"
+    neu = db.einfuegen("objekte", {"bezeichnung": "Fremdobjekt", "strasse": "A", "plz": "1", "ort": "B"})
+    neu2 = db.einfuegen("objekte", {"bezeichnung": "Fremdobjekt 2", "strasse": "A", "plz": "1", "ort": "B"})
+    o1 = db.eins("SELECT * FROM objekte WHERE id=?", neu)
+    assert o1["objekt_nr"] == "L-0001" and o1["in_verwaltung"] == "nein"
+    assert db.eins("SELECT objekt_nr FROM objekte WHERE id=?", neu2)["objekt_nr"] == "L-0002"
+    assert not db.liegenschaftsnr_frei("1042")
+    from bkabrechnung.einstellungen import STANDARD_VERWALTUNG
+    brief = Brief(dict(STANDARD_VERWALTUNG))
+    erg = daten["ergebnisse"][0]
+    assert brief.hat_par35a(erg)
+    ziel = brief.par35a_dokument(daten, erg, tmp_path / "35a.pdf", "BK-2025-0001")
+    text = "".join(p.extract_text() for p in PdfReader(ziel).pages)
+    assert "Abs. 2" in text and "BK-2025-0001-35a-01" in text and "1/1" in text

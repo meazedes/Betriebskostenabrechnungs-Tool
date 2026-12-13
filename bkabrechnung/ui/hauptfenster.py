@@ -137,7 +137,7 @@ class Hauptfenster(QMainWindow):
         self.titel.setText(o["bezeichnung"] or "")
         self.untertitel.setText(" · ".join(x for x in (f"{o['strasse']} {o['hausnr']}, {o['plz']} {o['ort']}",
                                                       f"Vermieter: {v.get('name')}" if v else "",
-                                                      f"Objekt-Nr. {o['objekt_nr']}" if o["objekt_nr"] else "") if x))
+                                                      f"Liegenschafts-Nr. {o['objekt_nr']}" if o["objekt_nr"] else "") if x))
         self._seite(self.nav.checkedId())
 
     def _seite(self, i):

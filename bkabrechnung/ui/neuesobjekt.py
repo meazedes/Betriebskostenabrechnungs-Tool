@@ -37,6 +37,9 @@ class NeuesObjektDialog(QDialog):
         self.anzahl.setRange(1, 300)
         self.anzahl.setValue(1)
         f.addRow("Anzahl Wohnungen", self.anzahl)
+        self.scalara = QLineEdit()
+        self.scalara.setPlaceholderText("nur bei Objekten in unserer Verwaltung, sonst automatisch")
+        f.addRow("Objektnummer Scalara", self.scalara)
         self.art.currentIndexChanged.connect(lambda: self.anzahl.setValue(1) if self.art.currentData() == "EFH" else None)
         self.vermieter = QComboBox()
         self.vermieter.setEditable(True)
@@ -68,8 +71,11 @@ class NeuesObjektDialog(QDialog):
             self.vermieter.currentIndex()) else None
         if not vid:
             vid = self.db.einfuegen("vermieter", {"name": name, "kontoinhaber": name})
+        nr = self.scalara.text().strip()
+        if nr and not self.db.liegenschaftsnr_frei(nr):
+            return fehler(self, f"Die Liegenschafts-Nr. {nr} ist schon vergeben.")
         self.objekt_id = self.db.einfuegen("objekte", dict(
-            bezeichnung=kurzname(s, n, o), strasse=s, hausnr=n, plz=p, ort=o, objektart=self.art.currentData(),
+            objekt_nr=nr, bezeichnung=kurzname(s, n, o), strasse=s, hausnr=n, plz=p, ort=o, objektart=self.art.currentData(),
             vermieter_id=vid, heizungsart="Zentralheizung Gas", ww_zentral="ja",
             hk_dienstleister="Kein Messdienstleister"))
         for i in range(1, self.anzahl.value() + 1):

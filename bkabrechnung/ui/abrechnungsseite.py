@@ -454,6 +454,7 @@ class ErgebnisTeil(QWidget):
         lay.addWidget(self.leer)
         lay.addWidget(zeile(knopf("Vorschau ausgewählter Mieter", None, self._vorschau),
                             knopf("Gesamtaufstellung für den Eigentümer", None, self._gesamt),
+                            knopf("§ 35a-Bescheinigungen …", None, self._par35a),
                             knopf("Alle PDFs erstellen …", "Primaer", self._alle)))
         self.daten = None
 
@@ -547,6 +548,26 @@ class ErgebnisTeil(QWidget):
             return fehler(self, "Die Gesamtaufstellung ist noch geöffnet. Bitte das PDF schließen und erneut versuchen.")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(ziel)))
 
+    def _par35a_name(self, e):
+        return "35a_" + self._name(e)
+
+    def _par35a(self):
+        if not self.daten:
+            return
+        brief = self._brief()
+        mit = [e for e in self.daten["ergebnisse"] if brief.hat_par35a(e)]
+        if not mit:
+            return fehler(self, "In dieser Abrechnung gibt es keine Beträge nach § 35a EStG.")
+        ordner = QFileDialog.getExistingDirectory(self, "Zielordner für die § 35a-Bescheinigungen wählen")
+        if not ordner:
+            return
+        d = self.daten
+        unter = Path(ordner) / dateiname(f"BK{d['ende'].year}_{d['objekt']['bezeichnung']}")
+        for e in mit:
+            brief.par35a_dokument(d, e, unter / self._par35a_name(e), self._nr(e))
+        self.seite.app.meldung(f"{len(mit)} Bescheinigungen nach § 35a EStG erstellt.")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(unter)))
+
     def _alle(self):
         if not self.daten or not self.daten["ergebnisse"]:
             return
@@ -560,6 +581,8 @@ class ErgebnisTeil(QWidget):
         for e in d["ergebnisse"]:
             try:
                 brief.erzeuge(d, e, unter / self._name(e), d["mieter"][e.mv.id].get("hk_pdf"), self._nr(e))
+                if brief.hat_par35a(e) and brief.vw.get("par35a_dokument", "ja") == "ja":
+                    brief.par35a_dokument(d, e, unter / self._par35a_name(e), self._nr(e))
             except Exception as ex:  # einzelne Fehler sammeln, Rest trotzdem erzeugen
                 fehlerliste.append(f"{e.mv.name}: {ex}")
         try:

@@ -74,19 +74,48 @@ def anrede(m: dict) -> str:
     return "Sehr geehrte Damen und Herren,"
 
 
-def stempeln(writer: PdfWriter, dok_nr: str):
-    """Setzt auf jede Seite links mittig senkrecht die Dokumentnummer mit Seitenzähler (…-01, …-02)."""
+def seitenmarke(c, x_rechts, y_unten, seite, gesamt):
+    """Seitenangabe wie bei Messdienstleistern: „Seite“, darüber „1/8“, daneben ein Strich je Seite,
+    der Strich der aktuellen Seite lang und kräftig."""
+    abstand, hoehe = 1.25 * mm, 6 * mm
+    breite = (gesamt - 1) * abstand
+    x0 = x_rechts - breite
+    c.saveState()
+    c.setStrokeColor(TIEFBLAU)
+    for j in range(gesamt):
+        x = x0 + j * abstand
+        if j + 1 == seite:
+            c.setLineWidth(1.4)
+            c.line(x, y_unten - 1.2 * mm, x, y_unten + hoehe)
+        else:
+            c.setLineWidth(0.5)
+            c.line(x, y_unten, x, y_unten + hoehe * 0.8)
+    c.setFillColor(TIEFBLAU)
+    c.setFont("Poppins-Medium", 8)
+    c.drawCentredString(x0 + breite / 2, y_unten + hoehe + 1.8 * mm, f"{seite}/{gesamt}")
+    c.setFont("Poppins", 6.5)
+    c.setFillColor(GRAU)
+    c.drawRightString(x0 - 3 * mm, y_unten + 1 * mm, "Seite")
+    c.restoreState()
+
+
+def stempeln(writer: PdfWriter, dok_nr: str | None):
+    """Setzt auf jede Seite die Seitenangabe oben rechts und links mittig senkrecht die Dokumentnummer
+    mit Seitenzähler (…-01, …-02)."""
     from reportlab.pdfgen import canvas as rl_canvas
+    gesamt = len(writer.pages)
     for i, seite in enumerate(writer.pages, start=1):
         box = seite.mediabox
         b, h = float(box.width), float(box.height)
         puffer = io.BytesIO()
         c = rl_canvas.Canvas(puffer, pagesize=(b, h))
-        c.setFont("Poppins", 6.5)
-        c.setFillColor(GRAU)
-        c.translate(float(box.left) + 9 * mm, float(box.bottom) + h / 2)
-        c.rotate(90)
-        c.drawCentredString(0, 0, f"{dok_nr}-{i:02d}")
+        seitenmarke(c, float(box.left) + b - 20 * mm, float(box.bottom) + h - 38 * mm, i, gesamt)
+        if dok_nr:
+            c.setFont("Poppins", 6.5)
+            c.setFillColor(GRAU)
+            c.translate(float(box.left) + 9 * mm, float(box.bottom) + h / 2)
+            c.rotate(90)
+            c.drawCentredString(0, 0, f"{dok_nr}-{i:02d}")
         c.save()
         seite.merge_page(PdfReader(io.BytesIO(puffer.getvalue())).pages[0])
 
@@ -224,7 +253,7 @@ class Brief:
             ("Ihre Hausverwaltung", [vw.get("firma", ""), vw.get("ansprechpartner", ""),
                                     f"Tel. {vw['telefon']}" if vw.get("telefon") else "", vw.get("email", "")]),
             ("Datum", [fmt_datum(ctx["heute"])]),
-            ("Dokument-Nr.", [ctx.get("dok_nr") or ""]),
+            ("Liegenschaft / Dokument", [f"{objekt.get('objekt_nr') or '–'} / {ctx.get('dok_nr') or '–'}"]),
         ]
         for titel, werte in bloecke:
             c.setFont("Poppins-Medium", 6.5)
@@ -276,8 +305,8 @@ class Brief:
                               topMargin=20 * mm, bottomMargin=30 * mm, title=titel,
                               author=vw.get("firma", ""))
         unten, breite = 30 * mm, A4[0] - 40 * mm
-        f1 = Frame(20 * mm, unten, breite, A4[1] - unten - 100 * mm, id="f1", leftPadding=0, rightPadding=0)
-        f2 = Frame(20 * mm, unten, breite, A4[1] - unten - 35 * mm, id="f2", leftPadding=0, rightPadding=0)
+        f1 = Frame(20 * mm, unten, breite, A4[1] - unten - 104 * mm, id="f1", leftPadding=0, rightPadding=0)
+        f2 = Frame(20 * mm, unten, breite, A4[1] - unten - 44 * mm, id="f2", leftPadding=0, rightPadding=0)
         doc.addPageTemplates([
             PageTemplate("erste", [f1], onPage=lambda c, d: self._erste_seite(c, d, ctx)),
             PageTemplate("folge", [f2], onPage=lambda c, d: self._fuss(c, d, vermieter)),
@@ -332,8 +361,7 @@ class Brief:
         writer.append(PdfReader(io.BytesIO(buf.getvalue())))
         if hk_pdf and Path(hk_pdf).exists() and not hk_programm:
             writer.append(PdfReader(hk_pdf))
-        if dok_nr:
-            stempeln(writer, dok_nr)
+        stempeln(writer, dok_nr)
         writer.add_metadata({"/Title": f"{titel} ({dok_nr})" if dok_nr else titel, "/Author": vw.get("firma", "")})
         ziel.parent.mkdir(parents=True, exist_ok=True)
         with open(ziel, "wb") as f:
@@ -636,10 +664,11 @@ class Brief:
                               bottomMargin=30 * mm, title=f"Gesamtaufstellung {jahr} – {objekt.get('bezeichnung') or ''}",
                               author=self.vw.get("firma", ""))
         unten, breite = 30 * mm, A4[0] - 40 * mm
-        fr = Frame(20 * mm, unten, breite, A4[1] - unten - 35 * mm, leftPadding=0, rightPadding=0)
+        fr = Frame(20 * mm, unten, breite, A4[1] - unten - 44 * mm, leftPadding=0, rightPadding=0)
         doc.addPageTemplates([PageTemplate("folge", [fr], onPage=lambda c, d: self._fuss(c, d, vermieter))])
         st = [Paragraph(f"Gesamtaufstellung Betriebs- und Heizkosten {jahr}", s["b"]),
-              Paragraph(_p(f"{objekt_text} · Zeitraum {zeitraum} · Vermieter {vermieter.get('name', '')}"), s["k"]),
+              Paragraph(_p(f"Liegenschafts-Nr. {objekt.get('objekt_nr') or ''} · {objekt_text} · Zeitraum {zeitraum} · "
+                           f"Vermieter {vermieter.get('name', '')}"), s["k"]),
               Spacer(1, 6 * mm)]
         # Betriebskosten
         rows = [[Paragraph("Betriebskosten", s["th"]), Paragraph("Umlageschlüssel", s["th"]),
@@ -703,8 +732,12 @@ class Brief:
         rows.append(self._zw("Summe Eigentümer", euro(leer_bk + hk_leer + co2_verm), True))
         st += [KeepTogether(self._tabelle(rows, [140 * mm, 30 * mm]))]
         doc.build(st)
+        writer = PdfWriter()
+        writer.append(PdfReader(io.BytesIO(buf.getvalue())))
+        stempeln(writer, None)
         ziel.parent.mkdir(parents=True, exist_ok=True)
-        ziel.write_bytes(buf.getvalue())
+        with open(ziel, "wb") as f:
+            writer.write(f)
         return ziel
 
     # --- Letzte Seite: Erläuterungen und Abkürzungen
@@ -801,6 +834,78 @@ class Brief:
         spalten.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                      ("RIGHTPADDING", (0, 0), (0, 0), 6 * mm), ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
         return [PageBreak(), Paragraph("Erläuterungen zur Abrechnung", s["h"]), Spacer(1, 3 * mm), spalten]
+
+    # --- Eigenes Dokument für die Steuererklärung (§ 35a EStG)
+    HAUSHALTSNAH_ABS2 = {"8", "9", "10", "14"}  # Reinigung, Müll, Garten, Hauswart: Dienstleistungen
+
+    def hat_par35a(self, erg) -> bool:
+        return erg.summe_haushaltsnah > 0
+
+    def par35a_dokument(self, daten: dict, erg, ziel: Path, dok_nr: str = "") -> Path:
+        vw, s = self.vw, self.s
+        m = daten["mieter"][erg.mv.id]
+        einheit = daten["einheiten"][erg.mv.einheit_id]
+        objekt, vermieter = daten["objekt"], daten.get("vermieter") or {}
+        objekt_text = f"{objekt['strasse']} {objekt['hausnr']}, {objekt['plz']} {objekt['ort']}"
+        zeitraum = f"{fmt_datum(daten['beginn'])} bis {fmt_datum(daten['ende'])}"
+        einheit_name = einheit["bezeichnung"] or einheit["nr"]
+        ctx = dict(m=m, objekt=objekt, vermieter=vermieter, heute=date.today(), dok_nr=dok_nr)
+        buf = io.BytesIO()
+        titel = f"Bescheinigung § 35a EStG {daten['ende'].year} – {m['name']}"
+        doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=20 * mm,
+                              bottomMargin=30 * mm, title=titel, author=vw.get("firma", ""))
+        unten, breite = 30 * mm, A4[0] - 40 * mm
+        f1 = Frame(20 * mm, unten, breite, A4[1] - unten - 104 * mm, id="f1", leftPadding=0, rightPadding=0)
+        f2 = Frame(20 * mm, unten, breite, A4[1] - unten - 44 * mm, id="f2", leftPadding=0, rightPadding=0)
+        doc.addPageTemplates([
+            PageTemplate("erste", [f1], onPage=lambda c, d: self._erste_seite(c, d, ctx)),
+            PageTemplate("folge", [f2], onPage=lambda c, d: self._fuss(c, d, vermieter)),
+        ])
+        art = {k.id: k.kostenart for k in daten["kosten"]}
+        abs2 = [z for z in erg.zeilen if z.haushaltsnah and art.get(z.kosten_id) in self.HAUSHALTSNAH_ABS2]
+        abs3 = [z for z in erg.zeilen if z.haushaltsnah and art.get(z.kosten_id) not in self.HAUSHALTSNAH_ABS2]
+        st = [NextPageTemplate("folge"),
+              Paragraph(f"Bescheinigung über Aufwendungen nach § 35a EStG {daten['ende'].year}", s["b"]),
+              Paragraph(_p(f"{objekt_text} · {einheit_name} · Zeitraum {zeitraum}"), s["k"]), Spacer(1, 6 * mm),
+              Paragraph(_p(anrede(m)), s["n"]), Spacer(1, 2.5 * mm),
+              Paragraph(_p(f"für Ihre Einkommensteuererklärung bescheinigen wir Ihnen die auf Ihre Mieteinheit "
+                           f"{einheit_name} entfallenden Arbeitskosten aus der Betriebskostenabrechnung für den "
+                           f"Zeitraum {zeitraum}. Die Beträge enthalten die Umsatzsteuer, Material- und "
+                           "Warenkosten sind nicht enthalten. Alle Zahlungen sind unbar erfolgt."), s["n"]),
+              Spacer(1, 5 * mm)]
+        for titel_abschnitt, zeilen in (("Haushaltsnahe Dienstleistungen (§ 35a Abs. 2 EStG)", abs2),
+                                        ("Handwerkerleistungen (§ 35a Abs. 3 EStG)", abs3)):
+            if not zeilen:
+                continue
+            rows = [[Paragraph("Kostenart", s["th"]), Paragraph("Arbeitskosten gesamt", s["thr"]),
+                     Paragraph("Ihr Anteil", s["thr"])]]
+            for z in zeilen:
+                gesamt_hn = next((k.haushaltsnah for k in daten["kosten"] if k.id == z.kosten_id), 0)
+                rows.append([Paragraph(_p(z.bezeichnung), s["t"]), Paragraph(euro(gesamt_hn), s["tr"]),
+                             Paragraph(euro(z.haushaltsnah), s["tr"])])
+            rows.append([Paragraph("Summe", s["tb"]), "",
+                         Paragraph(euro(sum((z.haushaltsnah for z in zeilen), 0)), s["tbr"])])
+            st += [KeepTogether([Paragraph(titel_abschnitt, s["tb"]), Spacer(1, 2 * mm),
+                                 self._tabelle(rows, [100 * mm, 40 * mm, 30 * mm])]), Spacer(1, 6 * mm)]
+        st += [self._tabelle([[Paragraph("Ihre Arbeitskosten insgesamt", s["tb"]),
+                               Paragraph(euro(erg.summe_haushaltsnah), s["tbr"])]], [140 * mm, 30 * mm], kopf=False),
+               Spacer(1, 5 * mm),
+               Paragraph("Die Aufteilung auf die Mieteinheiten erfolgt nach den Umlageschlüsseln der "
+                         "Betriebskostenabrechnung. Ob und in welcher Höhe sich die Aufwendungen steuerlich auswirken, "
+                         "klären Sie bitte mit Ihrem Finanzamt oder Ihrer steuerlichen Beratung.", s["k"]),
+               Spacer(1, 8 * mm), Paragraph(_p(vw.get("text_gruss") or STANDARD_TEXTE["text_gruss"]), s["n"]),
+               Spacer(1, 6 * mm), Paragraph(_p(vw.get("ansprechpartner") or vw.get("firma") or ""), s["tb"])]
+        if vw.get("firma"):
+            st.append(Paragraph(_p(f"{vw['firma']} im Auftrag von {vermieter.get('name', 'dem Vermieter')}"), s["k"]))
+        doc.build(st)
+        writer = PdfWriter()
+        writer.append(PdfReader(io.BytesIO(buf.getvalue())))
+        stempeln(writer, f"{dok_nr}-35a" if dok_nr else None)
+        writer.add_metadata({"/Title": titel, "/Author": vw.get("firma", "")})
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        with open(ziel, "wb") as f:
+            writer.write(f)
+        return ziel
 
 
 def Decimal_null():

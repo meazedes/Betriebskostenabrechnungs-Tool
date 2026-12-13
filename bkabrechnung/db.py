@@ -69,6 +69,12 @@ class DB:
             self.con.execute("ALTER TABLE abrechnungen ADD COLUMN hk_modus TEXT DEFAULT 'extern'")
         if self._spalte_fehlt("abr_mieter", "dok_nr"):
             self.con.execute("ALTER TABLE abr_mieter ADD COLUMN dok_nr TEXT")
+        if self._spalte_fehlt("objekte", "in_verwaltung"):
+            self.con.execute("ALTER TABLE objekte ADD COLUMN in_verwaltung TEXT")
+            self.con.execute("UPDATE objekte SET in_verwaltung = CASE WHEN COALESCE(objekt_nr,'')<>'' THEN 'ja' "
+                             "ELSE 'nein' END")
+            for r in self.con.execute("SELECT id FROM objekte WHERE COALESCE(objekt_nr,'')=''").fetchall():
+                self.con.execute("UPDATE objekte SET objekt_nr=? WHERE id=?", (self.naechste_liegenschaftsnr(), r[0]))
 
     # --- allgemein
     def alle(self, sql, *args):
@@ -79,6 +85,12 @@ class DB:
         return dict(r) if r else None
 
     def einfuegen(self, tabelle: str, daten: dict) -> int:
+        if tabelle == "objekte":
+            daten = dict(daten)
+            if (daten.get("objekt_nr") or "").strip():
+                daten.setdefault("in_verwaltung", "ja")
+            else:
+                daten["objekt_nr"], daten["in_verwaltung"] = self.naechste_liegenschaftsnr(), "nein"
         cols = ",".join(daten)
         cur = self.con.execute(f"INSERT INTO {tabelle} ({cols}) VALUES ({','.join('?' * len(daten))})",
                                list(daten.values()))
@@ -104,6 +116,24 @@ class DB:
     def setze_einstellung(self, k: str, v: str):
         self.con.execute("INSERT OR REPLACE INTO einstellungen VALUES (?,?)", (k, v))
         self.con.commit()
+
+    # --- Liegenschaftsnummern
+    def naechste_liegenschaftsnr(self) -> str:
+        """Fortlaufende Nummer für Objekte, die nicht in der Verwaltungssoftware (Scalara) geführt werden."""
+        praefix = self.einstellung("liegenschaft_praefix", "L-")
+        stellen = int(self.einstellung("liegenschaft_stellen", "4") or 4)
+        n = int(self.einstellung("liegenschaft_zaehler", "0") or 0)
+        while True:
+            n += 1
+            nr = f"{praefix}{n:0{stellen}d}"
+            if not self.eins("SELECT id FROM objekte WHERE objekt_nr=?", nr):
+                break
+        self.con.execute("INSERT OR REPLACE INTO einstellungen VALUES (?,?)", ("liegenschaft_zaehler", str(n)))
+        return nr
+
+    def liegenschaftsnr_frei(self, nr: str, ausser_id=None) -> bool:
+        r = self.eins("SELECT id FROM objekte WHERE objekt_nr=? AND id<>?", nr, ausser_id or -1)
+        return r is None
 
     # --- Fachliche Abfragen
     def objekte(self):
