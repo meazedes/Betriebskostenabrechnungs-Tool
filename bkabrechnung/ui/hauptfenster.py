@@ -51,6 +51,7 @@ class Hauptfenster(QMainWindow):
         sl.addWidget(self.objekte, 1)
         sl.addWidget(knopf("Excel importieren", "Primaer", self._import))
         sl.addWidget(knopf("Objekt manuell anlegen", None, self._neu))
+        sl.addWidget(knopf("Datensicherung und Export", None, self._sicherung))
         sl.addWidget(knopf("Einstellungen", None, self._einstellungen))
         self.status = label("", "Hinweis")
         sl.addWidget(self.status)
@@ -92,6 +93,15 @@ class Hauptfenster(QMainWindow):
         from .update_ui import UpdatePruefer
         self.updates = UpdatePruefer(self, db)
         QTimer.singleShot(2500, lambda: self.updates.pruefen(still=True))
+
+    def _sicherung(self):
+        from .sicherung_ui import SicherungsDialog
+        SicherungsDialog(self).exec()
+
+    def closeEvent(self, ev):
+        from .. import sicherung
+        sicherung.auto_sicherung(self.db)
+        super().closeEvent(ev)
 
     def meldung(self, text):
         self.status.setText(text)
