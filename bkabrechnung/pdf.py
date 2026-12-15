@@ -29,7 +29,7 @@ from .service import euro, fmt_datum, zahl
 KOENIGSBLAU = colors.HexColor("#1A2A80")
 TIEFBLAU = colors.HexColor("#050E3C")
 ORANGE = colors.HexColor("#F25E0D")
-GRAU = colors.HexColor("#6B7280")
+GRAU = colors.HexColor("#353C4E")  # dunkles Grau, gut lesbar
 LINIE = colors.HexColor("#E3E5EA")
 
 STANDARD_TEXTE = {
@@ -288,6 +288,12 @@ class Brief:
             tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebs- und Heizkosten für den Zeitraum "
                                      "{zeitraum} für Ihre Mieteinheit {einheit}, {objekt}. Die Einzelaufstellung der "
                                      "Betriebskosten und die Heiz- und Warmwasserkostenabrechnung liegen bei.")
+        # Hinweise auf den Messdienstleister nur, wenn dessen Abrechnung wirklich beiliegt
+        self.hk_anlage = bool(hk_programm or (self.mit_hk and hk_pdf and Path(hk_pdf).exists()))
+        if self.mit_hk and not self.hk_anlage and not vw.get("text_einleitung"):
+            tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebs- und Heizkosten für den Zeitraum "
+                                     "{zeitraum} für Ihre Mieteinheit {einheit}, {objekt}. Die Einzelaufstellung "
+                                     "liegt bei.")
         if not self.mit_hk and not vw.get("text_einleitung"):
             tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebskosten für den Zeitraum {zeitraum} "
                                      "für Ihre Mieteinheit {einheit}, {objekt}. Die Einzelaufstellung liegt bei.")
@@ -355,11 +361,11 @@ class Brief:
                          + (" Die Heiz- und Warmwasserkosten sind nach der Heizkostenverordnung ermittelt, "
                             "siehe Heiz- und Warmwasserkostenabrechnung." if hk_programm else
                             " Die Heiz- und Warmwasserkosten ermittelt der Messdienstleister nach der "
-                            "Heizkostenverordnung. Seine Abrechnung liegt bei." if self.mit_hk else ""), s["k"])]
+                            "Heizkostenverordnung. Seine Abrechnung liegt bei." if self.hk_anlage else ""), s["k"])]
         if hk_programm:
             st += self._hk_teil(daten, erg)
         if vw.get("erlaeuterungen", "ja") == "ja":
-            st += self._erlaeuterungen(hk_programm, self.mit_hk, sev)
+            st += self._erlaeuterungen(hk_programm, self.hk_anlage, sev)
         doc.build(st)
 
         writer = PdfWriter()
@@ -442,7 +448,8 @@ class Brief:
                 [Paragraph("Betriebskosten laut Einzelaufstellung", s["t"]), Paragraph(euro(erg.summe_bk), s["tr"])],
                 ]
         if self.mit_hk:
-            rows.append([Paragraph("Heiz- und Warmwasserkosten laut Heizkostenabrechnung (Anlage)", s["t"]),
+            rows.append([Paragraph("Heiz- und Warmwasserkosten" + (" laut Heizkostenabrechnung (Anlage)"
+                                                                     if self.hk_anlage else ""), s["t"]),
                          Paragraph(euro(erg.summe_hk), s["tr"])])
         rows += [[Paragraph("Gesamtkosten", s["tb"]), Paragraph(euro(erg.summe_kosten), s["tbr"])],
                  [Paragraph("Vorauszahlungen Betriebskosten", s["t"]), Paragraph("− " + euro(vz_bk), s["tr"])]]
@@ -715,7 +722,7 @@ class Brief:
                 hk_leer = sum((r.kosten for r in hk.ergebnisse if r.mieter_id is None), 0)
                 co2_verm = sum((r.co2_vermieter for r in hk.ergebnisse), 0)
             else:
-                rows.append(self._zw("Summe laut Abrechnung des Messdienstleisters",
+                rows.append(self._zw("Summe Heiz- und Warmwasserkosten",
                                      euro(sum((e.summe_hk for e in daten["ergebnisse"]), 0)), True))
             st += [KeepTogether(self._tabelle(rows, [140 * mm, 30 * mm])), Spacer(1, 6 * mm)]
         # Je Nutzer

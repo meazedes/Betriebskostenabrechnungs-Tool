@@ -13,7 +13,7 @@ from reportlab.pdfbase import pdfmetrics
 KOENIGSBLAU = colors.HexColor("#1A2A80")
 HELLBLAU = colors.HexColor("#C9CEE8")
 TIEFBLAU = colors.HexColor("#050E3C")
-GRAU = colors.HexColor("#6B7280")
+GRAU = colors.HexColor("#353C4E")
 LINIE = colors.HexColor("#E3E5EA")
 FLAECHE = colors.HexColor("#F2F3FA")
 
