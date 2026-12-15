@@ -300,7 +300,7 @@ class Brief:
         konto = ", ".join(x for x in (vermieter.get("kontoinhaber") or vermieter.get("name"),
                                       f"IBAN {vermieter['iban']}" if vermieter.get("iban") else "",
                                       vermieter.get("bank")) if x)
-        einheit_name = einheit["bezeichnung"] or einheit["nr"]
+        einheit_name = daten.get("sev_text") or einheit["bezeichnung"] or einheit["nr"]
         platzhalter = dict(zeitraum=zeitraum, einheit=einheit_name, objekt=objekt_text, betrag=euro(abs(erg.saldo)),
                            frist=fmt_datum(frist), konto=konto or "siehe Fußzeile",
                            verwendung=f"BK {daten['ende'].year} {objekt.get('bezeichnung') or ''} {einheit_name}".strip())
@@ -482,7 +482,7 @@ class Brief:
         w = g.werte
         r = daten["hk_mieter"].get(erg.mv.id)
         einheit = daten["einheiten"][erg.mv.einheit_id]
-        einheit_name = einheit["bezeichnung"] or einheit["nr"]
+        einheit_name = daten.get("sev_text") or einheit["bezeichnung"] or einheit["nr"]
         eh = w["einheit"]
         st = [PageBreak(), Paragraph(f"Heiz- und Warmwasserkostenabrechnung {daten['ende'].year}", s["h"]),
               Paragraph(_p(f"nach der Heizkostenverordnung · {einheit_name} · Zeitraum "
@@ -881,7 +881,7 @@ class Brief:
         objekt, vermieter = daten["objekt"], daten.get("vermieter") or {}
         objekt_text = f"{objekt['strasse']} {objekt['hausnr']}, {objekt['plz']} {objekt['ort']}"
         zeitraum = f"{fmt_datum(daten['beginn'])} bis {fmt_datum(daten['ende'])}"
-        einheit_name = einheit["bezeichnung"] or einheit["nr"]
+        einheit_name = daten.get("sev_text") or einheit["bezeichnung"] or einheit["nr"]
         ctx = dict(m=m, objekt=objekt, vermieter=vermieter, heute=date.today(), dok_nr=dok_nr)
         buf = io.BytesIO()
         titel = f"Bescheinigung § 35a EStG {daten['ende'].year} – {m['name']}"

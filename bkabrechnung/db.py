@@ -154,6 +154,15 @@ class DB:
     def einheiten(self, objekt_id):
         return self.alle("SELECT * FROM einheiten WHERE objekt_id=? ORDER BY nr", objekt_id)
 
+    def sev_haupteinheit(self, objekt_id) -> dict | None:
+        """Bei einer Eigentumswohnung (SEV) die Wohnung, über die Mieter und Abrechnung laufen.
+        Stellplätze und Garagen desselben Objekts werden mit ihr zusammen abgerechnet."""
+        o = self.eins("SELECT objektart FROM objekte WHERE id=?", objekt_id) or {}
+        if o.get("objektart") != "SEV":
+            return None
+        e = self.einheiten(objekt_id)
+        return next((x for x in e if (x["art"] or "").lower() == "wohnung"), e[0] if e else None)
+
     def mieter_von_einheit(self, einheit_id):
         return self.alle("SELECT * FROM mieter WHERE einheit_id=? ORDER BY einzug", einheit_id)
 

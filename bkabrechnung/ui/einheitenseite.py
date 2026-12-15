@@ -15,7 +15,7 @@ from .hilfen import (BetragFeld, MonatFeld, betrag_text, fehler, formular, frage
 class Karte(QFrame):
     geklickt = Signal(int)
 
-    def __init__(self, einheit: dict, mieter: list[dict]):
+    def __init__(self, einheit: dict, mieter: list[dict], gehoert_zu: str | None = None):
         super().__init__()
         self.setObjectName("Karte")
         self.eid = einheit["id"]
@@ -37,6 +37,13 @@ class Karte(QFrame):
                 lay.addWidget(l)
         lay.addSpacing(6)
         aktuell = [m for m in mieter if not m["auszug"]]
+        if gehoert_zu:
+            text = f"Wird mit {gehoert_zu} abgerechnet" + (f" · MEA {zahl_text(einheit['mea'])}" if einheit["mea"] else "")
+            if mieter:
+                text += "\nMieter hier bitte löschen"
+            l = QLabel(text)
+            lay.addWidget(l)
+            return
         if aktuell:
             text = aktuell[-1]["name"]
         elif mieter:
@@ -45,7 +52,7 @@ class Karte(QFrame):
             text = "Noch kein Mieter erfasst"
         l = QLabel(text)
         if not aktuell:
-            l.setStyleSheet("color: #6B7280;")
+            l.setStyleSheet("color: #3A4152;")
         lay.addWidget(l)
         if len(mieter) > 1:
             lay.addWidget(label(f"{len(mieter)} Mietverhältnisse erfasst", "Hinweis"))
@@ -387,8 +394,10 @@ class EinheitenSeite(QWidget):
                 w.deleteLater()
         self._karten = {}
         spalten = self._spalten()
+        self._haupt = self.db.sev_haupteinheit(self.objekt_id)
         for i, e in enumerate(self.db.einheiten(self.objekt_id)):
-            k = Karte(e, self.db.mieter_von_einheit(e["id"]))
+            zu = (self._haupt["bezeichnung"] or self._haupt["nr"]) if self._haupt and e["id"] != self._haupt["id"] else None
+            k = Karte(e, self.db.mieter_von_einheit(e["id"]), zu)
             k.geklickt.connect(self.waehle)
             self.karten.addWidget(k, i // spalten, i % spalten)
             self._karten[e["id"]] = k
@@ -418,6 +427,16 @@ class EinheitenSeite(QWidget):
                  f"Nutzer-Nr. {e['nutzer_nr']}" if e["nutzer_nr"] else ""]
         self.info.setText(" · ".join(t for t in teile if t))
         self._mieter = self.db.mieter_von_einheit(eid)
+        haupt = getattr(self, "_haupt", None)
+        if haupt:
+            mea = sum((x["mea"] or 0) for x in self.db.einheiten(self.objekt_id))
+            self.info.setText(self.info.text() + f"\nMEA aller Einheiten zusammen: {zahl_text(mea)}")
+        if haupt and eid != haupt["id"] and not self._mieter:
+            self.mieter_bereich.setVisible(False)
+            self.info.setText(self.info.text() + f"\nGehört zur Eigentumswohnung. Mieter, Vorauszahlungen und "
+                              f"Abrechnung laufen über „{haupt['bezeichnung'] or haupt['nr']}“.")
+            return
+        self.mieter_bereich.setVisible(True)
         self.liste.blockSignals(True)
         self.liste.clear()
         for m in self._mieter:

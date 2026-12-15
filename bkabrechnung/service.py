@@ -148,7 +148,14 @@ def lade_abrechnung(db, abrechnung_id: int):
         except ValueError as ex:
             hk_fehler = str(ex)
     hk_mieter = {r.mieter_id: r for r in hk.ergebnisse if r.mieter_id is not None} if hk else {}
+    haupt = db.sev_haupteinheit(abr["objekt_id"])
+    sev_hinweise = []
     for m in db.mieter_von_objekt(abr["objekt_id"]):
+        if haupt and m["einheit_id"] != haupt["id"]:
+            sev_hinweise.append(f"{m['name']} ist bei „{m['einheit'] or m['einheit_nr']}“ eingetragen und wird nicht "
+                                f"berücksichtigt. Bei Eigentumswohnungen läuft alles über „{haupt['bezeichnung']}“. "
+                                "Bitte dort eintragen und hier löschen.")
+            continue
         am = db.abr_mieter(abrechnung_id, m["id"])
         if ohne_hk:
             am = {**am, "heizkosten": None, "hk_pdf": None}
@@ -170,6 +177,13 @@ def lade_abrechnung(db, abrechnung_id: int):
                                   _dez(k.get("weg_betrag")))
               for k in db.kosten(abrechnung_id)]
     erg, leer, hinweise = calc.berechne(beginn, ende, einheiten, mvs, kosten)
+    hinweise += sev_hinweise
+    sev_text = None
+    if haupt:
+        neben = [e["bezeichnung"] or e["nr"] for e in einheiten_db if e["id"] != haupt["id"]]
+        sev_text = (haupt["bezeichnung"] or haupt["nr"]) + (" mit " + ", ".join(neben[:-1]) +
+                                                            (" und " if len(neben) > 1 else "") + neben[-1]
+                                                            if neben else "")
     if abr.get("hk_modus") == "programm":
         if hk_fehler:
             hinweise.append(f"Heizkosten: {hk_fehler}")
@@ -180,5 +194,5 @@ def lade_abrechnung(db, abrechnung_id: int):
     return {"abr": abr, "beginn": beginn, "ende": ende, "objekt": db.eins("SELECT * FROM objekte WHERE id=?", abr["objekt_id"]),
             "vermieter": {k: ("" if v is None else v) for k, v in db.vermieter_von_objekt(abr["objekt_id"]).items()},
             "einheiten": {e["id"]: e for e in einheiten_db}, "mieter": mieter_db, "ergebnisse": erg,
-            "leerstand": leer, "hinweise": hinweise, "kosten": kosten, "hk": hk,
+            "leerstand": leer, "hinweise": hinweise, "kosten": kosten, "hk": hk, "sev_text": sev_text,
             "hk_mieter": hk_mieter, "hk_vorjahr": hk_vorjahr(db, abr) if hk else {}}

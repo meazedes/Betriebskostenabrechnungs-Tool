@@ -30,3 +30,22 @@ def test_gesamt_und_objekt(tmp_path):
         assert False
     except sicherung.SicherungsFehler:
         pass
+
+
+def test_sev_eine_abrechnung(tmp_path):
+    db = DB(tmp_path / "s.sqlite")
+    v = db.einfuegen("vermieter", {"name": "Kern"})
+    oid = db.einfuegen("objekte", {"bezeichnung": "ETW", "strasse": "A", "hausnr": "1", "plz": "1", "ort": "B",
+                                   "objektart": "SEV", "vermieter_id": v})
+    w = db.einfuegen("einheiten", {"objekt_id": oid, "nr": "12", "bezeichnung": "Whg. 12", "art": "Wohnung", "mea": 85})
+    s1 = db.einfuegen("einheiten", {"objekt_id": oid, "nr": "S01", "bezeichnung": "Stellplatz 1", "art": "Stellplatz", "mea": 2})
+    db.einfuegen("einheiten", {"objekt_id": oid, "nr": "S02", "bezeichnung": "Stellplatz 2", "art": "Stellplatz", "mea": 2})
+    db.einfuegen("mieter", {"einheit_id": w, "name": "Tom"})
+    db.einfuegen("mieter", {"einheit_id": s1, "name": "Tom"})
+    a = db.einfuegen("abrechnungen", {"objekt_id": oid, "beginn": "2025-01-01", "ende": "2025-12-31", "hk_modus": "keine"})
+    db.speichere_kosten({"abrechnung_id": a, "kostenart": "8", "bezeichnung": "Müll", "betrag": 1000, "schluessel": "weg",
+                         "weg_einheit": "MEA", "weg_gesamt": 1000, "weg_anteil": 89})
+    d = service.lade_abrechnung(db, a)
+    assert len(d["ergebnisse"]) == 1 and str(d["ergebnisse"][0].summe_bk) == "89.00"
+    assert d["sev_text"] == "Whg. 12 mit Stellplatz 1 und Stellplatz 2"
+    assert any("Stellplatz 1" in h for h in d["hinweise"])
