@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDate
 
 from .. import einstellungen, service
 from ..db import datenordner
-from ..katalog import HK_MODI, KOSTENARTEN, SCHLUESSEL, STANDARD_SCHLUESSEL
+from ..katalog import HK_MODI, KOSTENARTEN, NUR_SEV, SCHLUESSEL, STANDARD_SCHLUESSEL, WEG_EINHEITEN
 from ..pdf import Brief
 from ..service import fmt_datum, parse_datum
 from .hilfen import (BetragFeld, betrag_parse, betrag_text, fehler, formular, frage, knopf, label, panel, zeile)
@@ -135,14 +135,35 @@ class KostenTeil(QWidget):
         self.hn.setToolTip("Lohn- und Fahrtkosten inkl. USt aus der Rechnung, ohne Material")
         f.addRow("Kostenart (§ 2 BetrKV)", self.kostenart)
         f.addRow("Bezeichnung im Brief", self.bezeichnung)
-        f.addRow("Gesamtbetrag €", self.betrag)
         f.addRow("Umlageschlüssel", self.schluessel)
+        f.addRow("Gesamtbetrag €", self.betrag)
+        # Sondereigentum: Werte laut Hausgeldabrechnung
+        self.weg_einheit = QComboBox()
+        self.weg_einheit.setEditable(True)
+        self.weg_einheit.addItems(WEG_EINHEITEN)
+        self.weg_gesamt, self.weg_anteil = QLineEdit(), QLineEdit()
+        for w_ in (self.weg_gesamt, self.weg_anteil):
+            w_.setAlignment(Qt.AlignRight)
+            w_.editingFinished.connect(self._weg_rechnen)
+        self.weg_betrag = BetragFeld("wird berechnet")
+        self.weg_betrag.setToolTip("Steht der Betrag Ihrer Wohnung auf der Hausgeldabrechnung, hier eintragen. "
+                                   "Er wird 1:1 übernommen.")
+        self.weg_betrag.editingFinished.connect(self._weg_rechnen)
+        self.betrag.editingFinished.connect(self._weg_rechnen)
+        f.addRow("Schlüssel laut Hausgeldabrechnung", self.weg_einheit)
+        f.addRow("Gesamt der WEG", self.weg_gesamt)
+        f.addRow("Anteil der Wohnung", self.weg_anteil)
+        f.addRow("Betrag der Wohnung €", self.weg_betrag)
+        self.weg_info = label("", "Hinweis")
+        f.addRow("", self.weg_info)
         f.addRow("davon § 35a EStG €", self.hn)
+        self.f = f
         lay.addLayout(f)
         self.schluessel_hinweis = label("", "Hinweis")
         lay.addWidget(self.schluessel_hinweis)
 
-        lay.addWidget(label("Beteiligte Einheiten", "Abschnitt"))
+        self.einheiten_titel = label("Beteiligte Einheiten", "Abschnitt")
+        lay.addWidget(self.einheiten_titel)
         self.einheiten = QListWidget()
         self.einheiten.setMaximumHeight(150)
         lay.addWidget(self.einheiten)
@@ -155,8 +176,25 @@ class KostenTeil(QWidget):
         lay.addStretch(1)
         self._kosten = []
 
+    def _sev(self) -> bool:
+        o = self.db.eins("SELECT objektart FROM objekte WHERE id=?", self.seite.objekt_id) or {}
+        return o.get("objektart") == "SEV"
+
+    def _schluessel_liste(self):
+        sev = self._sev()
+        alt = self.schluessel.currentData()
+        self.schluessel.blockSignals(True)
+        self.schluessel.clear()
+        for k, (t, _) in SCHLUESSEL.items():
+            if sev or k not in NUR_SEV:
+                self.schluessel.addItem(t, k)
+        i = self.schluessel.findData(alt)
+        self.schluessel.setCurrentIndex(max(0, i))
+        self.schluessel.blockSignals(False)
+
     def lade(self):
         aid = self.seite.aid
+        self._schluessel_liste()
         self._kosten = self.db.kosten(aid) if aid else []
         self.liste.blockSignals(True)
         self.liste.clear()
@@ -179,9 +217,11 @@ class KostenTeil(QWidget):
 
     def _neu(self):
         self.liste.clearSelection()
+        sev = self._sev()
+        mea = sum((e["mea"] or 0) for e in self.db.einheiten(self.seite.objekt_id)) if sev else None
         self._zeige({"id": None, "kostenart": "1", "bezeichnung": KOSTENARTEN[0][1].split(" (")[0],
-                     "betrag": None, "schluessel": STANDARD_SCHLUESSEL, "einheiten": None, "werte": {},
-                     "haushaltsnah": 0})
+                     "betrag": None, "schluessel": "weg" if sev else STANDARD_SCHLUESSEL, "einheiten": None,
+                     "werte": {}, "haushaltsnah": 0, "weg_einheit": "MEA", "weg_anteil": mea or None})
         self.betrag.setFocus()
 
     def _zeige(self, k):
@@ -191,6 +231,10 @@ class KostenTeil(QWidget):
         self.betrag.setze(k["betrag"])
         self.hn.setze(k["haushaltsnah"] or None)
         self.schluessel.setCurrentIndex(max(0, self.schluessel.findData(k["schluessel"])))
+        self.weg_einheit.setCurrentText(k.get("weg_einheit") or "MEA")
+        self.weg_gesamt.setText(betrag_text(k.get("weg_gesamt")) if k.get("weg_gesamt") is not None else "")
+        self.weg_anteil.setText(betrag_text(k.get("weg_anteil")) if k.get("weg_anteil") is not None else "")
+        self.weg_betrag.setze(k.get("weg_betrag"))
         self.einheiten.clear()
         for e in self.db.einheiten(self.seite.objekt_id):
             it = QListWidgetItem(f"{e['bezeichnung'] or e['nr']}  ({e['art'] or ''})")
@@ -207,6 +251,24 @@ class KostenTeil(QWidget):
             v = k["werte"].get(m["id"])
             self.werte.setItem(r, 2, _item(betrag_text(v) if v is not None else "", True, True))
         self._schluessel_geaendert()
+
+    def _weg_rechnen(self):
+        if self.schluessel.currentData() != "weg":
+            return
+        try:
+            b, g, a = self.betrag.wert(), betrag_parse(self.weg_gesamt.text()), betrag_parse(self.weg_anteil.text())
+            eigen = self.weg_betrag.wert()
+        except ValueError:
+            return self.weg_info.setText("")
+        eh = self.weg_einheit.currentText()
+        teile = []
+        if b is not None and g:
+            teile.append(f"Einheitspreis {betrag_text(b / g)} € je {eh}".replace(",00 €", ",00 €"))
+            if a is not None:
+                teile.append(f"rechnerisch {betrag_text(b * a / g)} €")
+        if eigen is not None:
+            teile.append(f"übernommen: {betrag_text(eigen)} €")
+        self.weg_info.setText(" · ".join(teile))
 
     def _kostenart_gewaehlt(self):
         text = dict(KOSTENARTEN).get(self.kostenart.currentData(), "")
@@ -226,8 +288,24 @@ class KostenTeil(QWidget):
             "personen": "Verteilung nach Personenmonaten, z. B. für Müll oder Wasser ohne Zähler.",
             "verbrauch": "Verteilung nach erfasstem Verbrauch, z. B. Wasserzähler.",
             "direkt": "Kosten werden einzelnen Mietern direkt zugeordnet.",
+            "weg": "Werte aus der Hausgeldabrechnung übernehmen. Der Schlüssel muss zum Mietvertrag passen. "
+                   "Nicht umlagefähige Kosten (Verwaltung, Rücklage, Instandhaltung) nicht erfassen.",
+            "objekt": "Betrag, der nur Ihre Wohnung betrifft, z. B. Grundsteuer laut Bescheid.",
         }
         self.schluessel_hinweis.setText(hinweise.get(s, ""))
+        weg, obj = s == "weg", s == "objekt"
+        for w_ in (self.weg_einheit, self.weg_gesamt, self.weg_anteil, self.weg_betrag, self.weg_info):
+            w_.setVisible(weg)
+            if self.f.labelForField(w_):
+                self.f.labelForField(w_).setVisible(weg)
+        self.f.labelForField(self.betrag).setText("Gesamtkosten der WEG €" if weg else
+                                                  "Betrag der Wohnung €" if obj else "Gesamtbetrag €")
+        self.f.labelForField(self.hn).setText("davon § 35a EStG (Anteil Wohnung) €" if weg or obj
+                                              else "davon § 35a EStG €")
+        sev = self._sev()
+        self.einheiten.setVisible(not sev)
+        self.einheiten_titel.setVisible(not sev)
+        self._weg_rechnen()
 
     def speichern(self):
         if not self.seite.aid:
@@ -245,6 +323,21 @@ class KostenTeil(QWidget):
             return fehler(self, str(e))
         if self.schluessel.currentData() == "direkt" and betrag is None:
             betrag = sum(werte.values())
+        weg = {"weg_einheit": None, "weg_gesamt": None, "weg_anteil": None, "weg_betrag": None}
+        if self.schluessel.currentData() == "weg":
+            try:
+                g, a, eigen = (betrag_parse(self.weg_gesamt.text()), betrag_parse(self.weg_anteil.text()),
+                               self.weg_betrag.wert())
+            except ValueError as ex:
+                return fehler(self, str(ex))
+            if eigen is None and not (g and a is not None):
+                return fehler(self, "Bitte Gesamt und Anteil laut Hausgeldabrechnung oder den Betrag der Wohnung "
+                                    "eintragen.")
+            if betrag is None and eigen is not None:
+                betrag = eigen
+            weg = {"weg_einheit": self.weg_einheit.currentText().strip(), "weg_gesamt": float(g) if g else None,
+                   "weg_anteil": float(a) if a is not None else None,
+                   "weg_betrag": float(eigen) if eigen is not None else None}
         if betrag is None:
             return fehler(self, "Bitte den Gesamtbetrag eintragen.")
         if hn > betrag:
@@ -257,7 +350,8 @@ class KostenTeil(QWidget):
             id=self.kid, abrechnung_id=self.seite.aid, kostenart=self.kostenart.currentData(),
             bezeichnung=self.bezeichnung.text().strip() or self.kostenart.currentText(), betrag=float(betrag),
             schluessel=self.schluessel.currentData(),
-            einheiten=None if len(gewaehlt) == len(alle) else gewaehlt, werte=werte, haushaltsnah=float(hn),
+            einheiten=None if len(gewaehlt) == len(alle) or self._sev() else gewaehlt, werte=werte,
+            haushaltsnah=float(hn), **weg,
             sort=self.kostenart.currentIndex()))
         self.lade()
         self.seite.app.meldung("Kostenposition gespeichert.")

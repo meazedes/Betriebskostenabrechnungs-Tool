@@ -8,6 +8,10 @@ from decimal import Decimal
 from . import calc
 
 
+def _dez(x):
+    return None if x is None or x == "" else Decimal(str(x))
+
+
 def parse_datum(s) -> date | None:
     if not s:
         return None
@@ -161,7 +165,9 @@ def lade_abrechnung(db, abrechnung_id: int):
         mieter_db[m["id"]] = {**m, **{"hk_pdf": am["hk_pdf"]}}
     kosten = [calc.Kostenposition(k["id"], k["bezeichnung"], Decimal(str(k["betrag"] or 0)), k["schluessel"],
                                   k["einheiten"], {a: Decimal(str(b or 0)) for a, b in k["werte"].items()},
-                                  Decimal(str(k["haushaltsnah"] or 0)), k["kostenart"] or "")
+                                  Decimal(str(k["haushaltsnah"] or 0)), k["kostenart"] or "",
+                                  k.get("weg_einheit") or "", _dez(k.get("weg_gesamt")), _dez(k.get("weg_anteil")),
+                                  _dez(k.get("weg_betrag")))
               for k in db.kosten(abrechnung_id)]
     erg, leer, hinweise = calc.berechne(beginn, ende, einheiten, mvs, kosten)
     if abr.get("hk_modus") == "programm":
@@ -172,7 +178,7 @@ def lade_abrechnung(db, abrechnung_id: int):
         else:
             hinweise += [f"Heizkosten: {h}" for h in hk.hinweise]
     return {"abr": abr, "beginn": beginn, "ende": ende, "objekt": db.eins("SELECT * FROM objekte WHERE id=?", abr["objekt_id"]),
-            "vermieter": db.vermieter_von_objekt(abr["objekt_id"]),
+            "vermieter": {k: ("" if v is None else v) for k, v in db.vermieter_von_objekt(abr["objekt_id"]).items()},
             "einheiten": {e["id"]: e for e in einheiten_db}, "mieter": mieter_db, "ergebnisse": erg,
             "leerstand": leer, "hinweise": hinweise, "kosten": kosten, "hk": hk,
             "hk_mieter": hk_mieter, "hk_vorjahr": hk_vorjahr(db, abr) if hk else {}}

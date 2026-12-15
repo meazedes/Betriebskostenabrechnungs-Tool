@@ -55,3 +55,20 @@ def test_vorauszahlungen_staffel_und_einzug():
     assert vorauszahlungen(B, E, None, None, s) == D("1200.00")
     assert vorauszahlungen(B, E, None, None, s + [(date(2025, 7, 1), D("120"))]) == D("1320.00")
     assert vorauszahlungen(B, E, date(2025, 4, 1), None, s) == D("900.00")
+
+
+def test_sondereigentum_weg_schluessel():
+    from datetime import date
+    from decimal import Decimal as D
+    from bkabrechnung.calc import Einheit, Kostenposition, Mietverhaeltnis, berechne
+    e = [Einheit(1, "Whg. 12", 70, None, 85.3), Einheit(2, "Stellplatz 1", None, None, 2)]
+    mv = [Mietverhaeltnis(5, 1, "A", None, date(2025, 9, 30))]
+    k = [Kostenposition(1, "Müll", D("4000"), "weg", weg_einheit="MEA", weg_gesamt=D("1000"), weg_anteil=D("87.3")),
+         Kostenposition(2, "Wasser", D("9999"), "weg", weg_einheit="m³", weg_betrag=D("312.40")),
+         Kostenposition(3, "Grundsteuer", D("240"), "objekt")]
+    erg, leer, h = berechne(date(2025, 1, 1), date(2025, 12, 31), e, mv, k)
+    z = {x.bezeichnung: x for x in erg[0].zeilen}
+    assert z["Müll"].betrag == D("261.90")          # 4000 × 87,3/1000 × 9/12
+    assert z["Wasser"].betrag == D("234.30")        # 312,40 × 9/12
+    assert z["Grundsteuer"].betrag == D("180.00")
+    assert leer[1] == D("87.30") + D("78.10") + D("60.00")

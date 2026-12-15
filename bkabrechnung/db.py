@@ -69,6 +69,10 @@ class DB:
             self.con.execute("ALTER TABLE abrechnungen ADD COLUMN hk_modus TEXT DEFAULT 'extern'")
         if self._spalte_fehlt("abr_mieter", "dok_nr"):
             self.con.execute("ALTER TABLE abr_mieter ADD COLUMN dok_nr TEXT")
+        for spalte, typ in (("weg_einheit", "TEXT"), ("weg_gesamt", "REAL"), ("weg_anteil", "REAL"),
+                            ("weg_betrag", "REAL")):
+            if self._spalte_fehlt("kosten", spalte):
+                self.con.execute(f"ALTER TABLE kosten ADD COLUMN {spalte} {typ}")
         if self._spalte_fehlt("objekte", "in_verwaltung"):
             self.con.execute("ALTER TABLE objekte ADD COLUMN in_verwaltung TEXT")
             self.con.execute("UPDATE objekte SET in_verwaltung = CASE WHEN COALESCE(objekt_nr,'')<>'' THEN 'ja' "

@@ -29,10 +29,15 @@ SCHLUESSEL = {
     "personen": ("Personen", "Pers."),
     "verbrauch": ("Verbrauch lt. Zähler", ""),
     "direkt": ("Direktzuordnung", "€"),
+    "weg": ("Laut Hausgeldabrechnung (WEG)", ""),
+    "objekt": ("Betrag der Wohnung (z. B. Grundsteuer)", "€"),
 }
+NUR_SEV = {"weg", "objekt"}
+WEG_EINHEITEN = ["MEA", "m²", "Einh.", "Pers.", "m³", "kWh"]
 STANDARD_SCHLUESSEL = "flaeche"  # § 556a Abs. 1 BGB
 
-OBJEKTARTEN = [("MFH", "Mehrfamilienhaus (MFH)"), ("EFH", "Einfamilienhaus (EFH)")]
+OBJEKTARTEN = [("MFH", "Mehrfamilienhaus (MFH)"), ("EFH", "Einfamilienhaus (EFH)"),
+               ("SEV", "Eigentumswohnung (Sondereigentumsverwaltung)")]
 HEIZUNGSARTEN = ["Zentralheizung Gas", "Zentralheizung Öl", "Fernwärme", "Wärmepumpe", "Pellets/Holz",
                  "Etagenheizung", "Wärmecontracting", "Keine Zentralheizung"]
 MESSDIENSTLEISTER = ["Kein Messdienstleister", "ista", "Techem", "Brunata-Metrona", "Minol", "Kalorimeta",
@@ -43,6 +48,8 @@ def objektart_kurz(text: str) -> str:
     t = (text or "").strip().lower()
     if t in ("efh",) or "einfamilien" in t:
         return "EFH"
+    if t in ("sev", "etw", "weg") or "sondereigentum" in t or "eigentumswohnung" in t:
+        return "SEV"
     return "MFH"
 
 

@@ -80,6 +80,20 @@ class Kostenposition:
     werte: dict[int, Decimal] = field(default_factory=dict)  # Mietverhältnis-ID -> Verbrauch/€
     haushaltsnah: Decimal = Decimal(0)  # davon Lohnanteil § 35a EStG
     kostenart: str = ""
+    # Sondereigentum: Werte laut Hausgeldabrechnung der WEG (Schlüssel "weg")
+    weg_einheit: str = ""                 # z. B. MEA, m², Einh.
+    weg_gesamt: Decimal | None = None     # Summe der Verteilgröße der WEG
+    weg_anteil: Decimal | None = None     # Anteil der Wohnung
+    weg_betrag: Decimal | None = None     # Betrag der Wohnung laut Hausgeldabrechnung (1:1)
+
+    def objektkosten(self) -> Decimal:
+        """Auf das Objekt (Sondereigentum) entfallender Betrag."""
+        if self.schluessel == "weg":
+            if self.weg_betrag is not None:
+                return d(self.weg_betrag)
+            if self.weg_gesamt and self.weg_anteil is not None:
+                return d(self.betrag) * d(self.weg_anteil) / d(self.weg_gesamt)
+        return d(self.betrag)
 
 
 @dataclass
@@ -94,6 +108,7 @@ class Zeile:
     monate_gesamt: int
     betrag: Decimal
     haushaltsnah: Decimal = Decimal(0)
+    einheit: str = ""  # abweichende Einheit der Verteilgröße (Sondereigentum)
 
     @property
     def schluessel_text(self) -> str:
@@ -230,6 +245,21 @@ def berechne(beginn: date, ende: date, einheiten: list[Einheit], mvs: list[Mietv
             for m in teil_mv:
                 v = d(k.werte.get(m.id))
                 zeile(m, gesamt, v, betrag * v / gesamt)
+        elif k.schluessel in ("weg", "objekt"):
+            # Sondereigentum: Anteil der Wohnung laut Hausgeldabrechnung bzw. eigener Betrag,
+            # monatsweise auf die Mieter des Objekts, Rest (Leerstand) trägt der Eigentümer
+            obj = k.objektkosten()
+            vermietet = Decimal(0)
+            for m in teil_mv:
+                anteil = obj * mon[m.id] / mg
+                vermietet += anteil
+                w = runde(anteil)
+                ergebnisse[m.id].zeilen.append(Zeile(
+                    k.id, k.bezeichnung, betrag if k.schluessel == "weg" else obj, k.schluessel,
+                    d(k.weg_gesamt), d(k.weg_anteil), mon[m.id], mg, w,
+                    runde(w * (d(k.haushaltsnah) / obj if obj else Decimal(0))), k.weg_einheit))
+            if teil_e:
+                leerstand[teil_e[0].id] += obj - vermietet
         elif k.schluessel == "direkt":
             summe = sum((d(k.werte.get(m.id)) for m in teil_mv), Decimal(0))
             if summe != betrag:

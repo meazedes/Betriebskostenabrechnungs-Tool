@@ -281,6 +281,8 @@ class Brief:
         frist = heute + timedelta(days=int(vw.get("zahlungsfrist") or 30))
         tx = {k: (vw.get(k) or v) for k, v in STANDARD_TEXTE.items()}
         self.mit_hk = (daten["abr"].get("hk_modus") or "extern") != "keine"
+        sev = objekt.get("objektart") == "SEV"
+        self.sev = sev
         hk_programm = daten["abr"].get("hk_modus") == "programm" and daten.get("hk") is not None
         if hk_programm and not vw.get("text_einleitung"):
             tx["text_einleitung"] = ("anbei erhalten Sie die Abrechnung der Betriebs- und Heizkosten für den Zeitraum "
@@ -344,7 +346,10 @@ class Brief:
         if vw.get("par35a", "ja") == "ja" and erg.summe_haushaltsnah > 0:
             st += [Spacer(1, 8 * mm), KeepTogether(self._par35a(erg))]
         st += [Spacer(1, 8 * mm), CondPageBreak(30 * mm), Paragraph("Hinweise zur Abrechnung", s["tb"]), Spacer(1, 1 * mm),
-               Paragraph("Die Kosten werden nach dem angegebenen Umlageschlüssel auf die Einheiten verteilt. "
+               Paragraph(("Grundlage ist die Hausgeldabrechnung der Wohnungseigentümergemeinschaft. Übernommen werden "
+                          "nur die umlagefähigen Betriebskosten mit dem Schlüssel der Hausgeldabrechnung. "
+                          if sev else "Die Kosten werden nach dem angegebenen Umlageschlüssel auf die Einheiten verteilt. ")
+                         + 
                          "Bei einem Mieterwechsel erfolgt die Aufteilung monatsweise. Kosten für Zeiten ohne "
                          "Vermietung trägt der Vermieter."
                          + (" Die Heiz- und Warmwasserkosten sind nach der Heizkostenverordnung ermittelt, "
@@ -354,7 +359,7 @@ class Brief:
         if hk_programm:
             st += self._hk_teil(daten, erg)
         if vw.get("erlaeuterungen", "ja") == "ja":
-            st += self._erlaeuterungen(hk_programm, self.mit_hk)
+            st += self._erlaeuterungen(hk_programm, self.mit_hk, sev)
         doc.build(st)
 
         writer = PdfWriter()
@@ -407,13 +412,24 @@ class Brief:
             einh = SCHLUESSEL.get(z.schluessel, ("", ""))[1]
             if z.schluessel == "direkt":
                 gesamt, anteil, mon = "", "direkt", ""
+            elif z.schluessel == "objekt":
+                gesamt, anteil, mon = "", "Wohnung", f"{z.monate}/{z.monate_gesamt}"
+            elif z.schluessel == "weg":
+                if z.basis_gesamt:
+                    gesamt = f"{zahl(z.basis_gesamt)} {z.einheit}".strip()
+                    anteil = f"{zahl(z.basis_anteil)} {z.einheit}".strip()
+                else:
+                    gesamt, anteil = "", "Wohnung"
+                mon = f"{z.monate}/{z.monate_gesamt}"
             else:
                 st = 1 if z.schluessel == "personen" else 2
                 gesamt = f"{zahl(z.basis_gesamt, st)} {einh}".strip()
                 anteil = f"{zahl(z.basis_anteil, st)} {einh}".strip()
                 mon = f"{z.monate}/{z.monate_gesamt}"
             rows.append([Paragraph(_p(z.bezeichnung), s["t"]), Paragraph(euro(z.gesamtbetrag), s["tr"]),
-                         Paragraph(_p(z.schluessel_text), s["t"]), Paragraph(gesamt, s["tr"]),
+                         Paragraph(_p(f"{z.einheit} (WEG)" if z.schluessel == "weg" and z.einheit
+                                      else "Einzelbetrag" if z.schluessel in ("weg", "objekt")
+                                      else z.schluessel_text), s["t"]), Paragraph(gesamt, s["tr"]),
                          Paragraph(anteil, s["tr"]), Paragraph(mon, s["tr"]), Paragraph(euro(z.betrag), s["tr"])])
         rows.append([Paragraph("Summe Betriebskosten", s["tb"]), "", "", "", "", "",
                      Paragraph(euro(erg.summe_bk), s["tbr"])])
@@ -675,10 +691,11 @@ class Brief:
                  Paragraph("Betrag", s["thr"])]]
         summe_bk = 0
         for k in daten["kosten"]:
+            betrag = k.objektkosten() if k.schluessel in ("weg", "objekt") else k.betrag
             rows.append([Paragraph(_p(k.bezeichnung), s["t"]),
                          Paragraph(_p(SCHLUESSEL.get(k.schluessel, ("", ""))[0]), s["t"]),
-                         Paragraph(euro(k.betrag), s["tr"])])
-            summe_bk += k.betrag
+                         Paragraph(euro(betrag), s["tr"])])
+            summe_bk += betrag
         rows.append([Paragraph("Summe Betriebskosten", s["tb"]), "", Paragraph(euro(summe_bk), s["tbr"])])
         st += [self._tabelle(rows, [85 * mm, 55 * mm, 30 * mm]), Spacer(1, 6 * mm)]
         # Heizkosten
@@ -741,7 +758,7 @@ class Brief:
         return ziel
 
     # --- Letzte Seite: Erläuterungen und Abkürzungen
-    def _erlaeuterungen(self, hk_programm: bool, mit_hk: bool) -> list:
+    def _erlaeuterungen(self, hk_programm: bool, mit_hk: bool, sev: bool = False) -> list:
         s = self.s
         tt = ParagraphStyle("et", parent=s["tb"], fontSize=8, leading=11, spaceBefore=5, spaceAfter=1)
         tx = ParagraphStyle("ex", parent=s["n"], fontSize=7.5, leading=10.5)
@@ -750,6 +767,12 @@ class Brief:
              "Grundlage sind Ihr Mietvertrag, § 556 BGB und die Betriebskostenverordnung (BetrKV)"
              + (", für Heizung und Warmwasser die Heizkostenverordnung (HeizKostenV) und das "
                 "CO2-Kostenaufteilungsgesetz (CO2KostAufG)" if hk_programm else "") + "."),
+            ("Eigentumswohnung und Hausgeldabrechnung",
+             "Die Wohnung gehört zu einer Wohnungseigentümergemeinschaft (WEG). Deren Verwalter rechnet die "
+             "Kosten des Hauses jährlich mit dem Eigentümer ab (Hausgeldabrechnung). Daraus werden nur die "
+             "umlagefähigen Betriebskosten übernommen, nicht etwa Verwaltervergütung, Instandhaltung oder "
+             "Erhaltungsrücklage. Kosten nur für Ihre Wohnung, wie die Grundsteuer, kommen als Einzelbetrag hinzu.")
+            if sev else None,
             ("Betriebskosten und Umlageschlüssel",
              "Jede Kostenart wird nach einem Schlüssel auf die Einheiten verteilt: nach Wohn- bzw. Nutzfläche, "
              "Miteigentumsanteilen, Anzahl der Einheiten, Personen, gemessenem Verbrauch oder direkt einer Einheit "
@@ -758,6 +781,7 @@ class Brief:
              "Bei Ein- oder Auszug im Abrechnungszeitraum werden die Kosten nach vollen Monaten aufgeteilt. Kosten "
              "für Zeiten ohne Vermietung trägt der Vermieter."),
         ]
+        abschnitte = [a for a in abschnitte if a]
         if hk_programm:
             abschnitte += [
                 ("Gesamtkosten der Heizanlage",
@@ -802,6 +826,8 @@ class Brief:
         abk = [("BetrKV", "Betriebskostenverordnung"), ("BGB", "Bürgerliches Gesetzbuch"),
                ("EStG", "Einkommensteuergesetz"), ("BK", "Betriebskosten"), ("VZ", "Vorauszahlungen"),
                ("MEA", "Miteigentumsanteile"), ("m²", "Quadratmeter Fläche")]
+        if sev:
+            abk += [("WEG", "Wohnungseigentümergemeinschaft")]
         if mit_hk:
             abk += [("HK", "Heiz- und Warmwasserkosten"), ("WW", "Warmwasser")]
         if hk_programm:

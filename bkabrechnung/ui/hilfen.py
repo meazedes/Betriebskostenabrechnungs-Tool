@@ -13,8 +13,11 @@ def betrag_parse(text: str) -> Decimal | None:
     t = (text or "").replace("€", "").replace(" ", "").strip()
     if not t:
         return None
+    import re
     if "," in t:
         t = t.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")  # Tausenderpunkte, z. B. 2.350
     try:
         return Decimal(t)
     except InvalidOperation:

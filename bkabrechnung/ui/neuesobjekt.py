@@ -37,10 +37,18 @@ class NeuesObjektDialog(QDialog):
         self.anzahl.setRange(1, 300)
         self.anzahl.setValue(1)
         f.addRow("Anzahl Wohnungen", self.anzahl)
+        self.stellplaetze = QSpinBox()
+        self.stellplaetze.setRange(0, 10)
+        f.addRow("Stellplätze / TG-Plätze", self.stellplaetze)
+        self.wohnung_nr = QLineEdit()
+        self.wohnung_nr.setPlaceholderText("z. B. 12 laut Teilungserklärung")
+        f.addRow("Wohnungsnummer", self.wohnung_nr)
+        self._f = f
         self.scalara = QLineEdit()
         self.scalara.setPlaceholderText("nur bei Objekten in unserer Verwaltung, sonst automatisch")
         f.addRow("Eigene Objektnummer", self.scalara)
-        self.art.currentIndexChanged.connect(lambda: self.anzahl.setValue(1) if self.art.currentData() == "EFH" else None)
+        self.art.currentIndexChanged.connect(self._art_geaendert)
+        self._art_geaendert()
         self.vermieter = QComboBox()
         self.vermieter.setEditable(True)
         self.vermieter.lineEdit().setPlaceholderText("Name des Vermieters wählen oder neu eintippen")
@@ -49,8 +57,9 @@ class NeuesObjektDialog(QDialog):
         self.vermieter.setCurrentIndex(-1)
         f.addRow("Vermieter", self.vermieter)
         lay.addLayout(f)
-        lay.addWidget(label("Die Wohnungen werden als „Whg. 01“, „Whg. 02“ … angelegt. Flächen und Details trägst du "
-                            "danach unter „Einheiten und Mieter“ ein.", "Hinweis"))
+        self.info = label("", "Hinweis")
+        lay.addWidget(self.info)
+        self._art_geaendert()
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Anlegen")
         bb.button(QDialogButtonBox.Ok).setObjectName("Primaer")
@@ -59,6 +68,20 @@ class NeuesObjektDialog(QDialog):
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
         self.strasse.setFocus()
+
+    def _art_geaendert(self):
+        art = self.art.currentData()
+        if art in ("EFH", "SEV"):
+            self.anzahl.setValue(1)
+        sev = art == "SEV"
+        self._f.setRowVisible(self.anzahl, not sev)
+        self._f.setRowVisible(self.stellplaetze, sev)
+        self._f.setRowVisible(self.wohnung_nr, sev)
+        if hasattr(self, "info"):
+            self.info.setText("Angelegt werden die Wohnung und die Stellplätze. MEA, Fläche und Mieter trägst du danach "
+                              "unter „Einheiten und Mieter“ ein. Die Kosten übernimmst du aus der Hausgeldabrechnung."
+                              if sev else "Die Wohnungen werden als „Whg. 01“, „Whg. 02“ … angelegt. Flächen und "
+                              "Details trägst du danach unter „Einheiten und Mieter“ ein.")
 
     def _anlegen(self):
         s, n, p, o = (w.text().strip() for w in (self.strasse, self.hausnr, self.plz, self.ort))
@@ -78,7 +101,15 @@ class NeuesObjektDialog(QDialog):
             objekt_nr=nr, bezeichnung=kurzname(s, n, o), strasse=s, hausnr=n, plz=p, ort=o, objektart=self.art.currentData(),
             vermieter_id=vid, heizungsart="Zentralheizung Gas", ww_zentral="ja",
             hk_dienstleister="Kein Messdienstleister"))
-        for i in range(1, self.anzahl.value() + 1):
-            self.db.einfuegen("einheiten", dict(objekt_id=self.objekt_id, nr=f"{i:02d}", bezeichnung=f"Whg. {i:02d}",
+        if self.art.currentData() == "SEV":
+            wnr = self.wohnung_nr.text().strip() or "01"
+            self.db.einfuegen("einheiten", dict(objekt_id=self.objekt_id, nr=wnr, bezeichnung=f"Whg. {wnr}",
                                                 art="Wohnung"))
+            for i in range(1, self.stellplaetze.value() + 1):
+                self.db.einfuegen("einheiten", dict(objekt_id=self.objekt_id, nr=f"S{i:02d}",
+                                                    bezeichnung=f"Stellplatz {i}", art="Stellplatz"))
+        else:
+            for i in range(1, self.anzahl.value() + 1):
+                self.db.einfuegen("einheiten", dict(objekt_id=self.objekt_id, nr=f"{i:02d}",
+                                                    bezeichnung=f"Whg. {i:02d}", art="Wohnung"))
         self.accept()
